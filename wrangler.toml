@@ -10,7 +10,7 @@ not_found_handling = "single-page-application"
 [[d1_databases]]
 binding = "DB"
 database_name = "baishi_db"
-database_id = "00000000-0000-0000-0000-000000000000"
+database_id = "406228b5-f804-40df-9af3-688cc8fcbad3"
 
 [[r2_buckets]]
 binding = "BUCKET"

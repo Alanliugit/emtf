@@ -1,0 +1,1004 @@
+/**
+ * 白事账务系统 · Cloudflare Worker
+ * D1: 账务数据   R2: 发票照片
+ */
+const enc = new TextEncoder();
+const nowIso = () => new Date().toISOString();
+
+/* ---------------- 基础工具 ---------------- */
+const J = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' };
+const json = (o, status = 200, extra = {}) =>
+  new Response(JSON.stringify(o), { status, headers: { ...J, ...extra } });
+const bad = (msg, code = 400) => json({ error: msg }, code);
+const ok = (o = {}) => json({ ok: true, ...o });
+
+const hex = (buf) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
+const unhex = (h) => {
+  const a = new Uint8Array(h.length / 2);
+  for (let i = 0; i < a.length; i++) a[i] = parseInt(h.slice(i * 2, i * 2 + 2), 16);
+  return a;
+};
+const randHex = (n) => {
+  const a = new Uint8Array(n);
+  crypto.getRandomValues(a);
+  return hex(a);
+};
+
+async function hashPw(pw, saltHex) {
+  const key = await crypto.subtle.importKey('raw', enc.encode(pw), 'PBKDF2', false, ['deriveBits']);
+  const bits = await crypto.subtle.deriveBits(
+    { name: 'PBKDF2', salt: unhex(saltHex), iterations: 10000, hash: 'SHA-256' },
+    key,
+    256
+  );
+  return hex(bits);
+}
+
+function getCookie(req, name) {
+  const c = req.headers.get('cookie') || '';
+  for (const part of c.split(';')) {
+    const [k, ...v] = part.trim().split('=');
+    if (k === name) return decodeURIComponent(v.join('='));
+  }
+  return null;
+}
+function setCookie(name, value, maxAge = 2592000, secure = false) {
+  return `${name}=${encodeURIComponent(value)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${
+    secure ? '; Secure' : ''
+  }`;
+}
+
+const yuan = (v) => Math.round((Number(v) || 0) * 100);
+
+const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+function randCode(n) {
+  let s = '';
+  const a = new Uint8Array(n);
+  crypto.getRandomValues(a);
+  for (let i = 0; i < n; i++) s += CODE_CHARS[a[i] % CODE_CHARS.length];
+  return s;
+}
+
+async function audit(env, caseId, userId, action, detail = '') {
+  await env.DB.prepare('INSERT INTO audit (id,case_id,user_id,action,detail,created_at) VALUES (?,?,?,?,?,?)')
+    .bind(crypto.randomUUID(), caseId, userId, action, detail, nowIso())
+    .run();
+}
+
+/* ---------------- 鉴权 ---------------- */
+async function currentUser(req, env) {
+  const sid = getCookie(req, 'sid');
+  if (!sid) return null;
+  const row = await env.DB.prepare(
+    `SELECT u.id, u.case_id, u.role, u.username, u.status, s.id AS sid, s.expires_at
+     FROM sessions s JOIN users u ON u.id = s.user_id
+     WHERE s.token = ? AND s.expires_at > ?`
+  )
+    .bind(sid, nowIso())
+    .first();
+  if (!row || row.status !== 'active') return null;
+  return row;
+}
+
+async function loadCase(env, caseId) {
+  if (!caseId) return null;
+  return env.DB.prepare('SELECT * FROM cases WHERE id = ?').bind(caseId).first();
+}
+
+/** 该日是否已被家属确认（锁定） */
+async function dayLocked(env, caseId, day) {
+  const r = await env.DB.prepare(
+    "SELECT id, status FROM day_settlements WHERE case_id = ? AND day = ? AND status = 'confirmed'"
+  )
+    .bind(caseId, day)
+    .first();
+  return !!r;
+}
+
+async function assertDayWritable(env, caseId, day) {
+  if (await dayLocked(env, caseId, day)) {
+    throw new HttpError(`该日（${day}）已由家属核算确认并锁定，修改需先申请解锁`, 403);
+  }
+}
+
+class HttpError extends Error {
+  constructor(msg, status = 400) {
+    super(msg);
+    this.status = status;
+  }
+}
+
+/* ---------------- 统计 ---------------- */
+async function caseStats(env, c) {
+  const caseId = c.id;
+  const inc = await env.DB.prepare(
+    `SELECT COALESCE(SUM(total_cents),0) AS s, COUNT(*) AS n,
+            COALESCE(SUM(CASE WHEN pay_method='cash' THEN total_cents ELSE 0 END),0) AS cash,
+            COALESCE(SUM(CASE WHEN pay_method<>'cash' THEN total_cents ELSE 0 END),0) AS online,
+            COALESCE(SUM(packet_count),0) AS packets
+     FROM gifts WHERE case_id = ? AND status = 'normal'`
+  )
+    .bind(caseId)
+    .first();
+
+  const exp = await env.DB.prepare(
+    `SELECT COALESCE(SUM(total_cents),0) AS s, COUNT(*) AS n,
+            COALESCE(SUM(CASE WHEN pay_method='cash' THEN total_cents ELSE 0 END),0) AS cash,
+            COALESCE(SUM(CASE WHEN pay_method<>'cash' THEN total_cents ELSE 0 END),0) AS online,
+            COALESCE(SUM(CASE WHEN pay_method='credit' THEN total_cents ELSE 0 END),0) AS credit
+     FROM expenses WHERE case_id = ? AND status = 'normal'`
+  )
+    .bind(caseId)
+    .first();
+
+  const extra = await env.DB.prepare(
+    'SELECT COALESCE(SUM(count),0) AS n FROM rp_distributions WHERE case_id = ?'
+  )
+    .bind(caseId)
+    .first();
+
+  const pendingExp = await env.DB.prepare(
+    "SELECT COUNT(*) AS n FROM expenses WHERE case_id = ? AND status = 'pending'"
+  )
+    .bind(caseId)
+    .first();
+
+  const pendingAppr = await env.DB.prepare(
+    "SELECT COUNT(*) AS n FROM approvals WHERE case_id = ? AND status = 'pending'"
+  )
+    .bind(caseId)
+    .first();
+
+  const pendingDays = await env.DB.prepare(
+    "SELECT COUNT(*) AS n FROM day_settlements WHERE case_id = ? AND status = 'submitted'"
+  )
+    .bind(caseId)
+    .first();
+
+  const rpTotal = c.rp_unit_cents ? Math.floor((c.rp_total_cents || 0) / c.rp_unit_cents) : 0;
+
+  return {
+    income_cents: inc.s,
+    income_count: inc.n,
+    income_cash: inc.cash,
+    income_online: inc.online,
+    expense_cents: exp.s,
+    expense_count: exp.n,
+    expense_cash: exp.cash,
+    expense_online: exp.online,
+    expense_credit: exp.credit,
+    cash_balance: inc.cash - exp.cash,
+    online_balance: inc.online - exp.online,
+    net_balance: inc.s - exp.s,
+    packets_sent: (inc.packets || 0) + (extra.n || 0),
+    packets_from_gifts: inc.packets || 0,
+    packets_extra: extra.n || 0,
+    packets_total: rpTotal,
+    rp_total_cents: c.rp_total_cents || 0,
+    rp_unit_cents: c.rp_unit_cents || 0,
+    pending_expenses: pendingExp.n,
+    pending_approvals: pendingAppr.n,
+    pending_days: pendingDays.n,
+  };
+}
+
+/* ---------------- 路由 ---------------- */
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    const p = url.pathname;
+    if (!p.startsWith('/api/')) {
+      return env.ASSETS.fetch(request);
+    }
+    try {
+      return await route(request, env, url);
+    } catch (e) {
+      if (e instanceof HttpError) return bad(e.message, e.status);
+      return json({ error: '服务器错误: ' + (e.message || e) }, 500);
+    }
+  },
+};
+
+async function route(request, env, url) {
+  const p = url.pathname;
+  const m = request.method;
+  const body = async () => {
+    try {
+      return await request.json();
+    } catch {
+      return {};
+    }
+  };
+  const secure = url.protocol === 'https:';
+
+  /* ===== 公开接口 ===== */
+  if (p === '/api/login' && m === 'POST') {
+    const { username = '', password = '' } = await body();
+    const u = await env.DB.prepare('SELECT * FROM users WHERE username = ?')
+      .bind(String(username).trim())
+      .first();
+    if (!u) return bad('账号或密码错误', 401);
+    if (u.status !== 'active') return bad('该账号已停用，请联系系统管理员', 403);
+    const h = await hashPw(String(password), u.salt);
+    if (h !== u.pw_hash) return bad('账号或密码错误', 401);
+
+    const token = randHex(24);
+    const expires = new Date(Date.now() + 30 * 864e5).toISOString();
+    await env.DB.prepare(
+      'INSERT INTO sessions (id,user_id,token,ua,created_at,expires_at) VALUES (?,?,?,?,?,?)'
+    )
+      .bind(crypto.randomUUID(), u.id, token, (request.headers.get('user-agent') || '').slice(0, 180), nowIso(), expires)
+      .run();
+
+    return json({ ok: true, role: u.role }, 200, { 'set-cookie': setCookie('sid', token, 2592000, secure) });
+  }
+
+  if (p === '/api/invite-check' && m === 'GET') {
+    const code = (url.searchParams.get('code') || '').trim().toUpperCase();
+    const inv = await env.DB.prepare('SELECT * FROM invites WHERE code = ?').bind(code).first();
+    if (!inv) return bad('推荐码不存在，请向系统管理员索取', 404);
+    if (inv.used_case_id) return bad('该推荐码已被使用', 400);
+    if (inv.expires_at && inv.expires_at < nowIso()) return bad('该推荐码已过期', 400);
+    return ok({ code });
+  }
+
+  if (p === '/api/register' && m === 'POST') {
+    const b = await body();
+    const code = String(b.invite_code || '').trim().toUpperCase();
+    const inv = await env.DB.prepare('SELECT * FROM invites WHERE code = ?').bind(code).first();
+    if (!inv) return bad('推荐码无效', 400);
+    if (inv.used_case_id) return bad('该推荐码已被使用', 400);
+    if (inv.expires_at && inv.expires_at < nowIso()) return bad('该推荐码已过期', 400);
+
+    const deceased = String(b.deceased_name || '').trim();
+    if (!deceased) return bad('请填写逝者姓名');
+    if (deceased.length > 30) return bad('姓名过长');
+
+    const caseId = crypto.randomUUID();
+    let caseCode = 'B' + randCode(4);
+    let dup = await env.DB.prepare('SELECT id FROM cases WHERE code = ?').bind(caseCode).first();
+    while (dup) {
+      caseCode = 'B' + randCode(4);
+      dup = await env.DB.prepare('SELECT id FROM cases WHERE code = ?').bind(caseCode).first();
+    }
+
+    const jz = `JZ-${caseCode}-01`;
+    const js = `JS-${caseCode}-01`;
+    const threshold = yuan(b.threshold);
+
+    const stmts = [
+      env.DB.prepare(
+        `INSERT INTO cases (id,code,deceased_name,contact,start_date,status,threshold_cents,created_at)
+         VALUES (?,?,?,?,?,'active',?,?)`
+      ).bind(caseId, caseCode, deceased, String(b.contact || '').slice(0, 30), String(b.start_date || ''), threshold, nowIso()),
+    ];
+
+    for (const [uname, role] of [[jz, 'bookkeeper'], [js, 'family']]) {
+      const salt = randHex(16);
+      const h = await hashPw(uname, salt);
+      stmts.push(
+        env.DB.prepare(
+          'INSERT INTO users (id,case_id,role,username,salt,pw_hash,created_at,status) VALUES (?,?,?,?,?,?,?,?)'
+        ).bind(crypto.randomUUID(), caseId, role, uname, salt, h, nowIso(), 'active')
+      );
+    }
+    stmts.push(
+      env.DB.prepare('UPDATE invites SET used_at = ?, used_case_id = ? WHERE id = ?').bind(nowIso(), caseId, inv.id)
+    );
+    await env.DB.batch(stmts);
+
+    return ok({
+      case_code: caseCode,
+      deceased_name: deceased,
+      accounts: [
+        { role: 'bookkeeper', label: '记账人', username: jz, password: jz },
+        { role: 'family', label: '家属', username: js, password: js },
+      ],
+    });
+  }
+
+  /* ===== 以下均需登录 ===== */
+  const user = await currentUser(request, env);
+  if (!user) {
+    // 首页探活：未登录返回 200 + user:null，避免控制台刷 401
+    if (p === '/api/me') return ok({ user: null });
+    return bad('未登录或登录已过期', 401);
+  }
+
+  if (p === '/api/logout' && m === 'POST') {
+    await env.DB.prepare('DELETE FROM sessions WHERE id = ?').bind(user.sid).run();
+    return json({ ok: true }, 200, { 'set-cookie': setCookie('sid', '', 0, secure) });
+  }
+
+  if (p === '/api/me' && m === 'GET') {
+    if (user.role === 'admin') return ok({ user: { role: 'admin', username: user.username } });
+    const c = await loadCase(env, user.case_id);
+    if (!c) return bad('案件不存在', 404);
+    return ok({
+      user: { role: user.role, username: user.username, case_id: c.id },
+      case: {
+        id: c.id,
+        code: c.code,
+        deceased_name: c.deceased_name,
+        contact: c.contact,
+        start_date: c.start_date,
+        status: c.status,
+        threshold_cents: c.threshold_cents,
+        rp_total_cents: c.rp_total_cents,
+        rp_unit_cents: c.rp_unit_cents,
+      },
+    });
+  }
+
+  if (p === '/api/change-password' && m === 'POST') {
+    const b = await body();
+    const u = await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(user.id).first();
+    const h = await hashPw(String(b.old_password || ''), u.salt);
+    if (h !== u.pw_hash) return bad('原密码不正确', 403);
+    const np = String(b.new_password || '');
+    if (np.length < 6) return bad('新密码至少 6 位');
+    if (np === u.username) return bad('新密码不能与账号相同');
+    const salt = randHex(16);
+    const nh = await hashPw(np, salt);
+    await env.DB.prepare('UPDATE users SET salt = ?, pw_hash = ? WHERE id = ?').bind(salt, nh, user.id).run();
+    // 其它设备上的旧会话失效，当前这台保留
+    await env.DB.prepare('DELETE FROM sessions WHERE user_id = ? AND id <> ?').bind(user.id, user.sid).run();
+    await audit(env, user.case_id, user.id, 'password.change', '');
+    return ok();
+  }
+
+  /* ===== 管理员 ===== */
+  if (p.startsWith('/api/admin/')) {
+    if (user.role !== 'admin') return bad('无权限', 403);
+
+    if (p === '/api/admin/invites' && m === 'GET') {
+      const { results } = await env.DB.prepare(
+        `SELECT i.*, c.code AS case_code, c.deceased_name FROM invites i
+         LEFT JOIN cases c ON c.id = i.used_case_id ORDER BY i.created_at DESC LIMIT 200`
+      ).all();
+      return ok({ items: results });
+    }
+    if (p === '/api/admin/invites' && m === 'POST') {
+      const b = await body();
+      const days = Math.max(1, Math.min(365, Number(b.expires_days) || 30));
+      const code = randCode(8);
+      const expires = new Date(Date.now() + days * 864e5).toISOString();
+      await env.DB.prepare(
+        'INSERT INTO invites (id,code,created_by,created_at,expires_at) VALUES (?,?,?,?,?)'
+      ).bind(crypto.randomUUID(), code, user.id, nowIso(), expires).run();
+      await audit(env, null, user.id, 'invite.create', code);
+      return ok({ code, expires_at: expires });
+    }
+    if (p === '/api/admin/cases' && m === 'GET') {
+      const { results } = await env.DB.prepare(
+        `SELECT c.id, c.code, c.deceased_name, c.contact, c.start_date, c.status,
+                c.created_at, c.delete_requested_at,
+                (SELECT COUNT(*) FROM expenses e WHERE e.case_id = c.id) AS expense_rows,
+                (SELECT COUNT(*) FROM gifts g WHERE g.case_id = c.id) AS gift_rows,
+                (SELECT COUNT(*) FROM expense_files f WHERE f.case_id = c.id) AS file_rows
+         FROM cases c ORDER BY c.created_at DESC LIMIT 200`
+      ).all();
+      for (const r of results) {
+        const { results: us } = await env.DB.prepare(
+          'SELECT username, role, status FROM users WHERE case_id = ? ORDER BY role'
+        ).bind(r.id).all();
+        r.users = us;
+      }
+      return ok({ items: results });
+    }
+    if (p.match(/^\/api\/admin\/cases\/[^/]+\/status$/) && m === 'POST') {
+      const id = p.split('/')[4];
+      const b = await body();
+      const st = b.status === 'closed' ? 'closed' : 'active';
+      await env.DB.prepare('UPDATE cases SET status = ? WHERE id = ?').bind(st, id).run();
+      await env.DB.prepare("UPDATE users SET status = ? WHERE case_id = ? AND role <> 'admin'")
+        .bind(st === 'closed' ? 'disabled' : 'active', id)
+        .run();
+      return ok();
+    }
+    if (p.match(/^\/api\/admin\/cases\/[^/]+\/reset-passwords$/) && m === 'POST') {
+      const id = p.split('/')[4];
+      const { results } = await env.DB.prepare('SELECT id, username FROM users WHERE case_id = ?').bind(id).all();
+      if (!results.length) return bad('案件不存在', 404);
+      const stmts = [];
+      for (const u of results) {
+        const salt = randHex(16);
+        const h = await hashPw(u.username, salt);
+        stmts.push(env.DB.prepare('UPDATE users SET salt = ?, pw_hash = ?, status = ? WHERE id = ?').bind(salt, h, 'active', u.id));
+      }
+      stmts.push(env.DB.prepare('DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE case_id = ?)').bind(id));
+      await env.DB.batch(stmts);
+      await audit(env, id, user.id, 'admin.reset_password', String(results.length));
+      return ok({ count: results.length });
+    }
+    if (p === '/api/admin/stats' && m === 'GET') {
+      const a = await env.DB.prepare('SELECT COUNT(*) n FROM cases').first();
+      const b2 = await env.DB.prepare("SELECT COUNT(*) n FROM cases WHERE status = 'active'").first();
+      const c2 = await env.DB.prepare("SELECT COUNT(*) n FROM invites WHERE used_case_id IS NULL").first();
+      return ok({ cases: a.n, active: b2.n, available_invites: c2.n });
+    }
+    return bad('接口不存在', 404);
+  }
+
+  /* ===== 案件内（记账人 / 家属）===== */
+  const c = await loadCase(env, user.case_id);
+  if (!c) return bad('案件不存在', 404);
+  const isWriter = user.role === 'bookkeeper';
+  const isFamily = user.role === 'family';
+
+  if (p === '/api/overview' && m === 'GET') {
+    const stats = await caseStats(env, c);
+    const recentExp = await env.DB.prepare(
+      `SELECT id, entry_date, item_name, total_cents, buyer, status FROM expenses WHERE case_id = ?
+       ORDER BY created_at DESC LIMIT 6`
+    ).bind(c.id).all();
+    const recentGift = await env.DB.prepare(
+      `SELECT g.id, g.entry_date, g.type, g.group_name, g.total_cents, g.status,
+              (SELECT name FROM gift_members m WHERE m.gift_id = g.id LIMIT 1) AS first_name,
+              (SELECT COUNT(*) FROM gift_members m WHERE m.gift_id = g.id) AS member_count
+       FROM gifts g WHERE g.case_id = ? ORDER BY g.created_at DESC LIMIT 6`
+    ).bind(c.id).all();
+    const todoDays = await env.DB.prepare(
+      "SELECT day, status FROM day_settlements WHERE case_id = ? AND status IN ('submitted','rejected') ORDER BY day DESC"
+    ).bind(c.id).all();
+    const todoAppr = await env.DB.prepare(
+      "SELECT id, type, payload, requested_at FROM approvals WHERE case_id = ? AND status = 'pending' ORDER BY requested_at DESC"
+    ).bind(c.id).all();
+    return ok({
+      stats,
+      recent_expenses: recentExp.results,
+      recent_gifts: recentGift.results,
+      todo_days: todoDays.results,
+      todo_approvals: todoAppr.results,
+      case: { code: c.code, deceased_name: c.deceased_name, status: c.status, threshold_cents: c.threshold_cents },
+    });
+  }
+
+  /* ---- 支出 ---- */
+  if (p === '/api/expenses' && m === 'GET') {
+    const from = url.searchParams.get('from');
+    const to = url.searchParams.get('to');
+    let sql =
+      `SELECT e.*, (SELECT COUNT(*) FROM expense_files f WHERE f.expense_id = e.id) AS file_count
+       FROM expenses e WHERE e.case_id = ?`;
+    const args = [c.id];
+    if (from) {
+      sql += ' AND e.entry_date >= ?';
+      args.push(from);
+    }
+    if (to) {
+      sql += ' AND e.entry_date <= ?';
+      args.push(to);
+    }
+    sql += ' ORDER BY e.entry_date DESC, e.created_at DESC LIMIT 500';
+    const { results } = await env.DB.prepare(sql).bind(...args).all();
+    return ok({ items: results });
+  }
+
+  if (p === '/api/expenses' && m === 'POST') {
+    if (!isWriter) return bad('家属账号为只读，不能记账', 403);
+    const b = await body();
+    const day = String(b.entry_date || '');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return bad('请选择日期');
+    const name = String(b.item_name || '').trim();
+    if (!name) return bad('请填写物品名称');
+    await assertDayWritable(env, c.id, day);
+
+    const qty = b.qty != null && b.qty !== '' ? Number(b.qty) : 1;
+    const unitPrice = yuan(b.unit_price);
+    const total =
+      b.total_cents != null && b.total_cents !== ''
+        ? Math.round(Number(b.total_cents))
+        : Math.round(qty * unitPrice);
+    if (!Number.isFinite(total) || total <= 0) return bad('金额不合法');
+
+    const overThreshold = c.threshold_cents > 0 && total >= c.threshold_cents;
+    const status = overThreshold ? 'pending' : 'normal';
+
+    const id = crypto.randomUUID();
+    await env.DB.prepare(
+      `INSERT INTO expenses (id,case_id,entry_date,category,item_name,unit,qty,unit_price_cents,total_cents,buyer,pay_method,note,status,created_by,created_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
+    )
+      .bind(
+        id, c.id, day, String(b.category || '其他'), name, String(b.unit || ''),
+        qty, unitPrice, total, String(b.buyer || '').slice(0, 20),
+        String(b.pay_method || 'cash'), String(b.note || '').slice(0, 300), status, user.id, nowIso()
+      )
+      .run();
+
+    if (Array.isArray(b.files) && b.files.length) {
+      const stmts = b.files.slice(0, 6).map((k) =>
+        env.DB.prepare('INSERT INTO expense_files (id,case_id,expense_id,r2_key,created_at) VALUES (?,?,?,?,?)')
+          .bind(crypto.randomUUID(), c.id, id, String(k), nowIso())
+      );
+      await env.DB.batch(stmts);
+    }
+
+    if (overThreshold) {
+      await env.DB.prepare(
+        'INSERT INTO approvals (id,case_id,type,ref_id,payload,status,requested_by,requested_at) VALUES (?,?,?,?,?,?,?,?)'
+      )
+        .bind(crypto.randomUUID(), c.id, 'expense', id, JSON.stringify({ item_name: name, total_cents: total }), 'pending', user.id, nowIso())
+        .run();
+    }
+    await audit(env, c.id, user.id, 'expense.create', `${name} ${total}`);
+    return ok({ id, status });
+  }
+
+  if (p.match(/^\/api\/expenses\/[^/]+$/) && m === 'PUT') {
+    if (!isWriter) return bad('家属账号为只读，不能记账', 403);
+    const id = p.split('/')[3];
+    const e = await env.DB.prepare('SELECT * FROM expenses WHERE id = ? AND case_id = ?').bind(id, c.id).first();
+    if (!e) return bad('记录不存在', 404);
+    if (e.status === 'void') return bad('该记录已作废');
+    await assertDayWritable(env, c.id, e.entry_date);
+    const b = await body();
+    await assertDayWritable(env, c.id, String(b.entry_date || e.entry_date));
+
+    const qty = b.qty != null ? Number(b.qty) : e.qty;
+    const unitPrice = b.unit_price != null ? yuan(b.unit_price) : e.unit_price_cents;
+    let total = b.total_cents != null ? Math.round(Number(b.total_cents)) : Math.round(qty * unitPrice);
+    const status = c.threshold_cents > 0 && total >= c.threshold_cents ? 'pending' : 'normal';
+
+    await env.DB.prepare(
+      `UPDATE expenses SET entry_date=?, category=?, item_name=?, unit=?, qty=?, unit_price_cents=?, total_cents=?,
+       buyer=?, pay_method=?, note=?, status=?, updated_at=? WHERE id=? AND case_id=?`
+    )
+      .bind(
+        String(b.entry_date || e.entry_date), String(b.category ?? e.category), String(b.item_name ?? e.item_name),
+        String(b.unit ?? e.unit), qty, unitPrice, total, String(b.buyer ?? e.buyer),
+        String(b.pay_method ?? e.pay_method), String(b.note ?? e.note), status, nowIso(), id, c.id
+      )
+      .run();
+    if (status === 'pending') {
+      const exist = await env.DB.prepare(
+        "SELECT id FROM approvals WHERE case_id=? AND type='expense' AND ref_id=? AND status='pending'"
+      ).bind(c.id, id).first();
+      if (!exist) {
+        await env.DB.prepare(
+          'INSERT INTO approvals (id,case_id,type,ref_id,payload,status,requested_by,requested_at) VALUES (?,?,?,?,?,?,?,?)'
+        ).bind(crypto.randomUUID(), c.id, 'expense', id, JSON.stringify({ total_cents: total }), 'pending', user.id, nowIso()).run();
+      }
+    }
+    await audit(env, c.id, user.id, 'expense.update', id);
+    return ok({ status });
+  }
+
+  if (p.match(/^\/api\/expenses\/[^/]+\/void$/) && m === 'POST') {
+    if (!isWriter) return bad('家属账号为只读', 403);
+    const id = p.split('/')[3];
+    const e = await env.DB.prepare('SELECT * FROM expenses WHERE id = ? AND case_id = ?').bind(id, c.id).first();
+    if (!e) return bad('记录不存在', 404);
+    await assertDayWritable(env, c.id, e.entry_date);
+    const b = await body();
+    await env.DB.prepare("UPDATE expenses SET status='void', void_reason=?, updated_at=? WHERE id=?")
+      .bind(String(b.reason || '作废'), nowIso(), id).run();
+    await audit(env, c.id, user.id, 'expense.void', id);
+    return ok();
+  }
+
+  if (p.match(/^\/api\/expenses\/[^/]+\/files$/) && m === 'GET') {
+    const id = p.split('/')[3];
+    const { results } = await env.DB.prepare(
+      'SELECT r2_key FROM expense_files WHERE expense_id = ? AND case_id = ?'
+    ).bind(id, c.id).all();
+    return ok({ items: results.map((r) => r.r2_key) });
+  }
+
+  /* ---- 收入（随礼） ---- */
+  if (p === '/api/gifts' && m === 'GET') {
+    const from = url.searchParams.get('from');
+    const to = url.searchParams.get('to');
+    let sql = 'SELECT * FROM gifts WHERE case_id = ?';
+    const args = [c.id];
+    if (from) { sql += ' AND entry_date >= ?'; args.push(from); }
+    if (to) { sql += ' AND entry_date <= ?'; args.push(to); }
+    sql += ' ORDER BY entry_date DESC, created_at DESC LIMIT 800';
+    const { results } = await env.DB.prepare(sql).bind(...args).all();
+    const ids = results.map((r) => r.id);
+    let members = [];
+    if (ids.length) {
+      const ph = ids.map(() => '?').join(',');
+      const r2 = await env.DB.prepare(
+        `SELECT gift_id, name, amount_cents FROM gift_members WHERE gift_id IN (${ph})`
+      ).bind(...ids).all();
+      members = r2.results;
+    }
+    const byGift = {};
+    for (const mm of members) (byGift[mm.gift_id] ||= []).push(mm);
+    for (const g of results) g.members = byGift[g.id] || [];
+    return ok({ items: results });
+  }
+
+  if (p === '/api/gifts' && m === 'POST') {
+    if (!isWriter) return bad('家属账号为只读，不能记账', 403);
+    const b = await body();
+    const day = String(b.entry_date || '');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return bad('请选择日期');
+    await assertDayWritable(env, c.id, day);
+
+    const type = b.type === 'group' ? 'group' : 'individual';
+    const groupName = String(b.group_name || '').trim();
+    if (type === 'group' && !groupName) return bad('单位随礼请填写单位/团体名称');
+
+    const members = (Array.isArray(b.members) ? b.members : [])
+      .map((x) => ({ name: String(x.name || '').trim(), amount: Math.round(Number(x.amount_cents) || 0) }))
+      .filter((x) => x.name || x.amount);
+    if (!members.length) return bad('请至少填写一位随礼人');
+    const total = members.reduce((s, x) => s + x.amount, 0);
+    if (total <= 0) return bad('礼金金额需大于 0');
+
+    const giftId = crypto.randomUUID();
+    const packets = Math.max(0, Math.min(999, Number(b.packet_count) || 0));
+    const stmts = [
+      env.DB.prepare(
+        `INSERT INTO gifts (id,case_id,entry_date,type,group_name,pay_method,packet_count,note,total_cents,status,created_by,created_at)
+         VALUES (?,?,?,?,?,?,?,?,?,'normal',?,?)`
+      ).bind(giftId, c.id, day, type, groupName, String(b.pay_method || 'cash'), packets, String(b.note || '').slice(0, 300), total, user.id, nowIso()),
+      ...members.map((x) =>
+        env.DB.prepare('INSERT INTO gift_members (id,case_id,gift_id,name,amount_cents) VALUES (?,?,?,?,?)')
+          .bind(crypto.randomUUID(), c.id, giftId, x.name || '（未署名）', x.amount)
+      ),
+    ];
+    await env.DB.batch(stmts);
+    await audit(env, c.id, user.id, 'gift.create', `${groupName || members[0].name} ${total}`);
+    return ok({ id: giftId, total_cents: total });
+  }
+
+  if (p.match(/^\/api\/gifts\/[^/]+$/) && m === 'PUT') {
+    if (!isWriter) return bad('家属账号为只读', 403);
+    const id = p.split('/')[3];
+    const g = await env.DB.prepare('SELECT * FROM gifts WHERE id = ? AND case_id = ?').bind(id, c.id).first();
+    if (!g) return bad('记录不存在', 404);
+    if (g.status === 'void') return bad('该记录已作废');
+    await assertDayWritable(env, c.id, g.entry_date);
+    const b = await body();
+    const members = (Array.isArray(b.members) ? b.members : [])
+      .map((x) => ({ name: String(x.name || '').trim(), amount: Math.round(Number(x.amount_cents) || 0) }))
+      .filter((x) => x.name || x.amount);
+    if (!members.length) return bad('请至少填写一位随礼人');
+    const total = members.reduce((s, x) => s + x.amount, 0);
+    const day = String(b.entry_date || g.entry_date);
+    await assertDayWritable(env, c.id, day);
+    const stmts = [
+      env.DB.prepare(
+        `UPDATE gifts SET entry_date=?, type=?, group_name=?, pay_method=?, packet_count=?, note=?, total_cents=? WHERE id=? AND case_id=?`
+      ).bind(day, b.type === 'group' ? 'group' : 'individual', String(b.group_name || ''), String(b.pay_method ?? g.pay_method), Math.max(0, Number(b.packet_count) || 0), String(b.note ?? g.note), total, id, c.id),
+      env.DB.prepare('DELETE FROM gift_members WHERE gift_id = ?').bind(id),
+      ...members.map((x) =>
+        env.DB.prepare('INSERT INTO gift_members (id,case_id,gift_id,name,amount_cents) VALUES (?,?,?,?,?)')
+          .bind(crypto.randomUUID(), c.id, id, x.name || '（未署名）', x.amount)
+      ),
+    ];
+    await env.DB.batch(stmts);
+    await audit(env, c.id, user.id, 'gift.update', id);
+    return ok({ total_cents: total });
+  }
+
+  if (p.match(/^\/api\/gifts\/[^/]+\/void$/) && m === 'POST') {
+    if (!isWriter) return bad('家属账号为只读', 403);
+    const id = p.split('/')[3];
+    const g = await env.DB.prepare('SELECT * FROM gifts WHERE id = ? AND case_id = ?').bind(id, c.id).first();
+    if (!g) return bad('记录不存在', 404);
+    await assertDayWritable(env, c.id, g.entry_date);
+    await env.DB.prepare("UPDATE gifts SET status='void' WHERE id=?").bind(id).run();
+    await audit(env, c.id, user.id, 'gift.void', id);
+    return ok();
+  }
+
+  /* ---- 回礼红包 ---- */
+  if (p === '/api/rp' && m === 'GET') {
+    const stats = await caseStats(env, c);
+    const { results } = await env.DB.prepare(
+      'SELECT * FROM rp_distributions WHERE case_id = ? ORDER BY entry_date DESC, created_at DESC LIMIT 200'
+    ).bind(c.id).all();
+    return ok({
+      rp_total_cents: c.rp_total_cents,
+      rp_unit_cents: c.rp_unit_cents,
+      packets_total: stats.packets_total,
+      packets_sent: stats.packets_sent,
+      packets_from_gifts: stats.packets_from_gifts,
+      packets_extra: stats.packets_extra,
+      items: results,
+    });
+  }
+
+  if (p === '/api/rp/settings' && m === 'PUT') {
+    if (!isWriter) return bad('家属账号为只读', 403);
+    const b = await body();
+    const total = yuan(b.rp_total_cents);
+    const unit = yuan(b.rp_unit_cents);
+    if (unit <= 0 || total <= 0) return bad('请填写红包总金额与单个金额');
+    if (total % unit !== 0) return bad(`金额除不尽：${total / 100} ÷ ${unit / 100}，请调整成整数个红包`);
+    await env.DB.prepare('UPDATE cases SET rp_total_cents=?, rp_unit_cents=? WHERE id=?')
+      .bind(total, unit, c.id).run();
+    await audit(env, c.id, user.id, 'rp.settings', `${total}/${unit}`);
+    return ok({ packets_total: Math.floor(total / unit) });
+  }
+
+  if (p === '/api/rp/distributions' && m === 'POST') {
+    if (!isWriter) return bad('家属账号为只读', 403);
+    const b = await body();
+    const day = String(b.entry_date || '');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return bad('请选择日期');
+    await assertDayWritable(env, c.id, day);
+    const count = Math.max(1, Math.min(9999, Number(b.count) || 0));
+    await env.DB.prepare(
+      'INSERT INTO rp_distributions (id,case_id,entry_date,count,note,created_by,created_at) VALUES (?,?,?,?,?,?,?)'
+    ).bind(crypto.randomUUID(), c.id, day, count, String(b.note || '').slice(0, 200), user.id, nowIso()).run();
+    await audit(env, c.id, user.id, 'rp.distribute', String(count));
+    return ok();
+  }
+
+  if (p.match(/^\/api\/rp\/distributions\/[^/]+$/) && m === 'DELETE') {
+    if (!isWriter) return bad('家属账号为只读', 403);
+    const id = p.split('/')[4];
+    const r = await env.DB.prepare('SELECT * FROM rp_distributions WHERE id = ? AND case_id = ?').bind(id, c.id).first();
+    if (!r) return bad('记录不存在', 404);
+    await assertDayWritable(env, c.id, r.entry_date);
+    await env.DB.prepare('DELETE FROM rp_distributions WHERE id = ?').bind(id).run();
+    return ok();
+  }
+
+  /* ---- 每日核算 ---- */
+  if (p === '/api/days' && m === 'GET') {
+    const expDays = await env.DB.prepare(
+      `SELECT entry_date AS day, SUM(total_cents) s, COUNT(*) n FROM expenses
+       WHERE case_id = ? AND status='normal' GROUP BY entry_date`
+    ).bind(c.id).all();
+    const giftDays = await env.DB.prepare(
+      `SELECT entry_date AS day, SUM(total_cents) s, COUNT(*) n, SUM(packet_count) p FROM gifts
+       WHERE case_id = ? AND status='normal' GROUP BY entry_date`
+    ).bind(c.id).all();
+    const rpDays = await env.DB.prepare(
+      `SELECT entry_date AS day, SUM(count) s FROM rp_distributions WHERE case_id = ? GROUP BY entry_date`
+    ).bind(c.id).all();
+    const setts = await env.DB.prepare('SELECT * FROM day_settlements WHERE case_id = ?').bind(c.id).all();
+
+    const map = {};
+    const t = (d) => (map[d] ||= { day: d, income: 0, income_n: 0, expense: 0, expense_n: 0, packets: 0, extra_packets: 0, status: 'open' });
+    for (const r of expDays.results) { t(r.day).expense = r.s; t(r.day).expense_n = r.n; }
+    for (const r of giftDays.results) { t(r.day).income = r.s; t(r.day).income_n = r.n; t(r.day).packets = r.p || 0; }
+    for (const r of rpDays.results) { t(r.day).extra_packets = r.s || 0; }
+    for (const s of setts.results) {
+      const o = t(s.day);
+      o.status = s.status;
+      o.reject_reason = s.reject_reason;
+      o.submitted_at = s.submitted_at;
+      o.confirmed_at = s.confirmed_at;
+      try { o.snapshot = s.snapshot ? JSON.parse(s.snapshot) : null; } catch { o.snapshot = null; }
+    }
+    const list = Object.values(map).sort((a, b) => (a.day < b.day ? 1 : -1));
+
+    // 累计现金结余
+    let cash = 0;
+    const asc = [...list].sort((a, b) => (a.day > b.day ? 1 : -1));
+    for (const d of asc) {
+      const ci = await env.DB.prepare(
+        `SELECT COALESCE(SUM(total_cents),0) s FROM gifts WHERE case_id=? AND entry_date=? AND status='normal' AND pay_method='cash'`
+      ).bind(c.id, d.day).first();
+      const ce = await env.DB.prepare(
+        `SELECT COALESCE(SUM(total_cents),0) s FROM expenses WHERE case_id=? AND entry_date=? AND status='normal' AND pay_method='cash'`
+      ).bind(c.id, d.day).first();
+      cash += ci.s - ce.s;
+      d.cash_day_in = ci.s;
+      d.cash_day_out = ce.s;
+      d.cash_balance = cash;
+    }
+    return ok({ items: list });
+  }
+
+  if (p.match(/^\/api\/days\/[^/]+\/submit$/) && m === 'POST') {
+    if (!isWriter) return bad('只有记账人可以提交核算', 403);
+    const day = p.split('/')[3];
+    const snap = await env.DB.prepare(
+      `SELECT
+        (SELECT COALESCE(SUM(total_cents),0) FROM gifts WHERE case_id=? AND entry_date=? AND status='normal') AS income,
+        (SELECT COALESCE(SUM(total_cents),0) FROM expenses WHERE case_id=? AND entry_date=? AND status='normal') AS expense,
+        (SELECT COUNT(*) FROM expenses WHERE case_id=? AND entry_date=? AND status='pending') AS pending_exp
+      `
+    ).bind(c.id, day, c.id, day, c.id, day).first();
+    if (snap.pending_exp > 0) return bad('该日还有待家属审批的大额支出，审批后才能提交核算');
+
+    const exist = await env.DB.prepare('SELECT * FROM day_settlements WHERE case_id=? AND day=?').bind(c.id, day).first();
+    const snapshot = JSON.stringify({ income: snap.income, expense: snap.expense });
+    if (exist) {
+      if (exist.status === 'confirmed') return bad('该日已确认，无需重复提交');
+      await env.DB.prepare(
+        "UPDATE day_settlements SET status='submitted', submitted_by=?, submitted_at=?, snapshot=?, reject_reason=NULL WHERE id=?"
+      ).bind(user.id, nowIso(), snapshot, exist.id).run();
+    } else {
+      await env.DB.prepare(
+        "INSERT INTO day_settlements (id,case_id,day,status,submitted_by,submitted_at,snapshot) VALUES (?,?,?,'submitted',?,?,?)"
+      ).bind(crypto.randomUUID(), c.id, day, user.id, nowIso(), snapshot).run();
+    }
+    await audit(env, c.id, user.id, 'day.submit', day);
+    return ok();
+  }
+
+  if (p.match(/^\/api\/days\/[^/]+\/confirm$/) && m === 'POST') {
+    if (!isFamily) return bad('只有家属账号可以确认核算', 403);
+    const day = p.split('/')[3];
+    const s = await env.DB.prepare('SELECT * FROM day_settlements WHERE case_id=? AND day=?').bind(c.id, day).first();
+    if (!s) return bad('该日尚未提交核算', 404);
+    if (s.status === 'confirmed') return bad('该日已确认');
+    await env.DB.prepare(
+      "UPDATE day_settlements SET status='confirmed', confirmed_by=?, confirmed_at=?, reject_reason=NULL WHERE id=?"
+    ).bind(user.id, nowIso(), s.id).run();
+    await audit(env, c.id, user.id, 'day.confirm', day);
+    return ok();
+  }
+
+  if (p.match(/^\/api\/days\/[^/]+\/reject$/) && m === 'POST') {
+    if (!isFamily) return bad('只有家属账号可以操作', 403);
+    const day = p.split('/')[3];
+    const b = await body();
+    const s = await env.DB.prepare('SELECT * FROM day_settlements WHERE case_id=? AND day=?').bind(c.id, day).first();
+    if (!s) return bad('该日尚未提交核算', 404);
+    await env.DB.prepare("UPDATE day_settlements SET status='rejected', reject_reason=? WHERE id=?")
+      .bind(String(b.reason || '金额有疑问').slice(0, 200), s.id).run();
+    await audit(env, c.id, user.id, 'day.reject', day);
+    return ok();
+  }
+
+  /* ---- 授权审批 ---- */
+  if (p === '/api/approvals' && m === 'GET') {
+    const { results } = await env.DB.prepare(
+      'SELECT * FROM approvals WHERE case_id = ? ORDER BY requested_at DESC LIMIT 100'
+    ).bind(c.id).all();
+    return ok({ items: results });
+  }
+
+  if (p === '/api/unlock-request' && m === 'POST') {
+    if (!isWriter) return bad('家属账号为只读', 403);
+    const b = await body();
+    const day = String(b.day || '');
+    const exist = await env.DB.prepare(
+      "SELECT id FROM approvals WHERE case_id=? AND type='unlock_day' AND ref_id=? AND status='pending'"
+    ).bind(c.id, day).first();
+    if (exist) return bad('该日解锁申请已在等待家属处理');
+    await env.DB.prepare(
+      'INSERT INTO approvals (id,case_id,type,ref_id,payload,status,requested_by,requested_at) VALUES (?,?,?,?,?,?,?,?)'
+    ).bind(crypto.randomUUID(), c.id, 'unlock_day', day, JSON.stringify({ day, reason: String(b.reason || '') }), 'pending', user.id, nowIso()).run();
+    await audit(env, c.id, user.id, 'unlock.request', day);
+    return ok();
+  }
+
+  if (p.match(/^\/api\/approvals\/[^/]+\/decide$/) && m === 'POST') {
+    if (!isFamily) return bad('只有家属账号可以审批', 403);
+    const id = p.split('/')[3];
+    const b = await body();
+    const a = await env.DB.prepare('SELECT * FROM approvals WHERE id=? AND case_id=?').bind(id, c.id).first();
+    if (!a) return bad('申请不存在', 404);
+    if (a.status !== 'pending') return bad('该申请已处理');
+    const approve = b.decision === 'approve';
+    const st = approve ? 'approved' : 'rejected';
+
+    await env.DB.prepare('UPDATE approvals SET status=?, decided_by=?, decided_at=?, comment=? WHERE id=?')
+      .bind(st, user.id, nowIso(), String(b.comment || '').slice(0, 200), id).run();
+
+    if (a.type === 'expense') {
+      await env.DB.prepare('UPDATE expenses SET status=? WHERE id=? AND case_id=?')
+        .bind(approve ? 'normal' : 'rejected', a.ref_id, c.id).run();
+    }
+    if (a.type === 'unlock_day' && approve) {
+      const day = JSON.parse(a.payload || '{}').day || a.ref_id;
+      await env.DB.prepare("UPDATE day_settlements SET status='open', confirmed_at=NULL, confirmed_by=NULL WHERE case_id=? AND day=?")
+        .bind(c.id, day).run();
+    }
+    await audit(env, c.id, user.id, 'approval.' + st, a.type);
+    return ok();
+  }
+
+  /* ---- 文件上传 / 读取 ---- */
+  if (p === '/api/upload' && m === 'POST') {
+    if (!isWriter) return bad('家属账号为只读', 403);
+    const form = await request.formData();
+    const file = form.get('file');
+    if (!file || typeof file === 'string') return bad('没有收到文件');
+    if (file.size > 8 * 1024 * 1024) return bad('图片过大（最大 8MB）');
+    const ext = (file.type || '').includes('png') ? 'png' : 'jpg';
+    const key = `c${c.id}/${Date.now()}-${randHex(6)}.${ext}`;
+    await env.BUCKET.put(key, file.stream(), {
+      httpMetadata: { contentType: file.type || 'image/jpeg', cacheControl: 'private, max-age=86400' },
+    });
+    return ok({ key });
+  }
+
+  if (p.startsWith('/api/file/') && m === 'GET') {
+    const key = decodeURIComponent(p.slice('/api/file/'.length));
+    if (!key.startsWith(`c${c.id}/`)) return bad('无权访问', 403);
+    const obj = await env.BUCKET.get(key);
+    if (!obj) return bad('文件不存在', 404);
+    return new Response(obj.body, {
+      headers: {
+        'content-type': obj.httpMetadata?.contentType || 'image/jpeg',
+        'cache-control': 'private, max-age=86400',
+      },
+    });
+  }
+
+  /* ---- 导出 / 删除 ---- */
+  if (p === '/api/export' && m === 'GET') {
+    const expenses = await env.DB.prepare(
+      `SELECT e.*, (SELECT COUNT(*) FROM expense_files f WHERE f.expense_id=e.id) AS file_count
+       FROM expenses e WHERE e.case_id=? ORDER BY e.entry_date ASC, e.created_at ASC`
+    ).bind(c.id).all();
+    const gifts = await env.DB.prepare('SELECT * FROM gifts WHERE case_id=? ORDER BY entry_date ASC, created_at ASC')
+      .bind(c.id).all();
+    const { results: gm } = await env.DB.prepare('SELECT gift_id, name, amount_cents FROM gift_members WHERE case_id=?')
+      .bind(c.id).all();
+    const byGift = {};
+    for (const r of gm) (byGift[r.gift_id] ||= []).push(r);
+    for (const g of gifts.results) g.members = byGift[g.id] || [];
+    const { results: days } = await env.DB.prepare('SELECT * FROM day_settlements WHERE case_id=? ORDER BY day ASC')
+      .bind(c.id).all();
+    const stats = await caseStats(env, c);
+    const { results: dists } = await env.DB.prepare(
+      'SELECT entry_date, count, note FROM rp_distributions WHERE case_id = ? ORDER BY entry_date ASC'
+    ).bind(c.id).all();
+    return ok({
+      case: { code: c.code, deceased_name: c.deceased_name, start_date: c.start_date, contact: c.contact, created_at: c.created_at },
+      expenses: expenses.results,
+      gifts: gifts.results,
+      days,
+      distributions: dists,
+      stats,
+      exported_at: nowIso(),
+      exported_by: user.username,
+    });
+  }
+
+  if (p === '/api/case/delete-request' && m === 'POST') {
+    if (!isWriter) return bad('需由记账人发起', 403);
+    const b = await body();
+    const u = await env.DB.prepare('SELECT * FROM users WHERE id=?').bind(user.id).first();
+    const h = await hashPw(String(b.password || ''), u.salt);
+    if (h !== u.pw_hash) return bad('密码不正确', 403);
+    await env.DB.prepare("UPDATE cases SET status='delete_pending', delete_requested_at=? WHERE id=?")
+      .bind(nowIso(), c.id).run();
+    await audit(env, c.id, user.id, 'case.delete_request', '');
+    return ok();
+  }
+
+  if (p === '/api/case/delete-confirm' && m === 'POST') {
+    if (!isFamily) return bad('需由家属确认', 403);
+    if (c.status !== 'delete_pending') return bad('记账人尚未发起删除');
+    const b = await body();
+    const u = await env.DB.prepare('SELECT * FROM users WHERE id=?').bind(user.id).first();
+    const h = await hashPw(String(b.password || ''), u.salt);
+    if (h !== u.pw_hash) return bad('密码不正确', 403);
+
+    // 1. 删 R2 照片
+    const { results: files } = await env.DB.prepare('SELECT r2_key FROM expense_files WHERE case_id=?').bind(c.id).all();
+    for (const f of files) {
+      try { await env.BUCKET.delete(f.r2_key); } catch {}
+    }
+    // 2. 删 D1 全部数据
+    await env.DB.batch([
+      env.DB.prepare('DELETE FROM expense_files WHERE case_id=?').bind(c.id),
+      env.DB.prepare('DELETE FROM expenses WHERE case_id=?').bind(c.id),
+      env.DB.prepare('DELETE FROM gift_members WHERE case_id=?').bind(c.id),
+      env.DB.prepare('DELETE FROM gifts WHERE case_id=?').bind(c.id),
+      env.DB.prepare('DELETE FROM rp_distributions WHERE case_id=?').bind(c.id),
+      env.DB.prepare('DELETE FROM day_settlements WHERE case_id=?').bind(c.id),
+      env.DB.prepare('DELETE FROM approvals WHERE case_id=?').bind(c.id),
+      env.DB.prepare('DELETE FROM audit WHERE case_id=?').bind(c.id),
+      env.DB.prepare('DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE case_id=?)').bind(c.id),
+      env.DB.prepare('DELETE FROM users WHERE case_id=?').bind(c.id),
+      env.DB.prepare('DELETE FROM cases WHERE id=?').bind(c.id),
+    ]);
+    return json({ ok: true }, 200, { 'set-cookie': setCookie('sid', '', 0, secure) });
+  }
+
+  if (p === '/api/case/meta' && m === 'PUT') {
+    if (!isWriter) return bad('家属账号为只读', 403);
+    const b = await body();
+    await env.DB.prepare('UPDATE cases SET threshold_cents=? WHERE id=?')
+      .bind(yuan(b.threshold_cents), c.id).run();
+    return ok();
+  }
+
+  return bad('接口不存在', 404);
+}

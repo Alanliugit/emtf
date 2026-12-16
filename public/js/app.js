@@ -102,7 +102,11 @@ function renderLogin() {
     }
   };
   $('#lg-btn').onclick = go;
-  $('#lg-pw').onkeydown = (e) => e.key === 'Enter' && go();
+ $('#lg-pw').onkeydown = (e) => {
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    go();
+  };
 
   if (routeFromHash() === 'register') renderRegister();
 }

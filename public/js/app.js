@@ -1,0 +1,406 @@
+/* ================= 主应用 ================= */
+const S = {
+  me: null,
+  caseInfo: null,
+  route: 'login',
+  todo: { days: 0, approvals: 0 },
+  tick: null,
+};
+
+const NAV = [
+  { k: 'home', label: '总览', ico: '⌂' },
+  { k: 'expenses', label: '支出', ico: '−' },
+  { k: 'gifts', label: '收入', ico: '＋' },
+  { k: 'redpacket', label: '回礼红包', ico: '✉' },
+  { k: 'days', label: '每日核算', ico: '✓' },
+  { k: 'export', label: '导出与设置', ico: '⇩' },
+];
+
+window.addEventListener('DOMContentLoaded', boot);
+window.addEventListener('hashchange', () => {
+  if (!S.me) return;
+  const r = routeFromHash();
+  if (r && r !== S.route) {
+    S.route = r;
+    render();
+  }
+});
+
+function routeFromHash() {
+  return (location.hash || '').replace(/^#\/?/, '') || '';
+}
+
+async function boot() {
+  try {
+    const r = await api('/api/me');
+    if (!r.user) return renderLogin();
+    S.me = r.user;
+    S.caseInfo = r.case || null;
+    let rt = routeFromHash();
+    if (!rt || rt === 'login') rt = S.me.role === 'admin' ? 'admin' : 'home';
+    if (S.me.role === 'admin') rt = 'admin';
+    if (S.me.role !== 'admin' && rt === 'admin') rt = 'home';
+    S.route = rt;
+    location.hash = '#/' + rt;
+    render();
+    startTick();
+  } catch (e) {
+    renderLogin();
+  }
+}
+
+function startTick() {
+  clearInterval(S.tick);
+  // 家属端实时刷新（记账人每记一笔，家属端 5 秒内可见）
+  S.tick = setInterval(() => {
+    if (!S.me) return;
+    if (document.querySelector('#modal-root .mask')) return;
+    const ae = document.activeElement;
+    if (ae && ['INPUT', 'TEXTAREA', 'SELECT'].includes(ae.tagName)) return;
+    if (!['home', 'expenses', 'gifts', 'redpacket', 'days'].includes(S.route)) return;
+    refreshCurrent(true);
+  }, 5000);
+}
+
+/* ---------- 登录 ---------- */
+function renderLogin() {
+  clearInterval(S.tick);
+  S.me = null;
+  S.route = 'login';
+  $('#app').innerHTML = `
+  <div class="auth-wrap">
+    <div class="auth-card">
+      <h1>白事账务</h1>
+      <div class="sub">一 家 一 账 · 独 立 隔 离</div>
+      <div class="divider"></div>
+      <div class="field">
+        <label>账号</label>
+        <input class="input" id="lg-user" placeholder="如 JZ-B7K3M-01" autocomplete="username" autocapitalize="characters" />
+      </div>
+      <div class="field">
+        <label>密码</label>
+        <input class="input" id="lg-pw" type="password" placeholder="初始密码与账号相同" autocomplete="current-password" />
+      </div>
+      <button class="btn btn-primary btn-block" id="lg-btn" style="margin-top:6px">登 录</button>
+      <div class="foot">
+        首次登录密码与账号一致 · 忘记密码请联系系统管理员<br />
+        <a href="#/register">我有推荐码，申请开通 →</a>
+      </div>
+    </div>
+  </div>`;
+  const go = async () => {
+    const u = $('#lg-user').value.trim();
+    const p = $('#lg-pw').value;
+    if (!u || !p) return toast('请填写账号与密码');
+    try {
+      $('#lg-btn').textContent = '登录中…';
+      await api('/api/login', { method: 'POST', body: { username: u, password: p } });
+      await boot();
+    } catch (e) {
+      toast(e.message);
+      $('#lg-btn').textContent = '登 录';
+    }
+  };
+  $('#lg-btn').onclick = go;
+  $('#lg-pw').onkeydown = (e) => e.key === 'Enter' && go();
+
+  if (routeFromHash() === 'register') renderRegister();
+}
+
+/* ---------- 注册（推荐码开通） ---------- */
+function renderRegister() {
+  $('#app').innerHTML = `
+  <div class="auth-wrap">
+    <div class="auth-card" style="max-width:440px">
+      <h1 style="font-size:20px">申请开通</h1>
+      <div class="sub">需系统管理员提供的推荐码</div>
+      <div class="divider"></div>
+      <div class="field"><label>推荐码</label>
+        <input class="input" id="rg-code" placeholder="8 位推荐码，如 7K3M9ABC" autocapitalize="characters" /></div>
+      <div class="field"><label>逝者姓名</label>
+        <input class="input" id="rg-name" placeholder="用于区分不同案件" maxlength="30" /></div>
+      <div class="grid2">
+        <div class="field"><label>家属联系人</label><input class="input" id="rg-contact" placeholder="如 张先生" maxlength="20" /></div>
+        <div class="field"><label>开始日期</label><input class="input" id="rg-date" type="date" value="${todayStr()}" /></div>
+      </div>
+      <div class="field"><label>大额支出审批阈值（元，可留空）</label>
+        <input class="input" id="rg-thr" type="number" inputmode="decimal" placeholder="如 2000，超过则由家属审批" />
+        <div class="inline-hint">留空表示不启用大额审批，记账人可直接入账</div></div>
+      <button class="btn btn-primary btn-block" id="rg-btn">提交申请并生成账号</button>
+      <div class="foot"><a href="#/">← 返回登录</a></div>
+    </div>
+  </div>`;
+  $('#rg-btn').onclick = async () => {
+    const body = {
+      invite_code: $('#rg-code').value.trim().toUpperCase(),
+      deceased_name: $('#rg-name').value.trim(),
+      contact: $('#rg-contact').value.trim(),
+      start_date: $('#rg-date').value,
+      threshold: $('#rg-thr').value || 0,
+    };
+    if (!body.invite_code) return toast('请填写推荐码');
+    if (!body.deceased_name) return toast('请填写逝者姓名');
+    try {
+      const r = await api('/api/register', { method: 'POST', body });
+      showAccountCard(r);
+    } catch (e) {
+      toast(e.message);
+    }
+  };
+}
+
+function showAccountCard(r) {
+  const rows = r.accounts
+    .map(
+      (a) => `<div class="account-card" style="margin-bottom:10px">
+        <div class="muted" style="margin-bottom:6px">${esc(a.label)}账号</div>
+        <div class="uname">${esc(a.username)}</div>
+        <div class="pw" style="margin-top:4px">密码：${esc(a.password)}</div>
+      </div>`
+    )
+    .join('');
+  sheet({
+    title: '开通成功 · 请保存账号',
+    body: `<div class="notice">案件码 <b>${esc(r.case_code)}</b> · ${esc(r.deceased_name)}<br>账号可截图或抄下来，密码与账号相同，登录后可各自修改（如需要）。</div>${rows}
+      <div class="inline-hint">家属账号可在多台设备同时登录，方便家人一起看账。</div>`,
+    foot: `<button class="btn btn-block" data-copy>复制全部</button><button class="btn btn-primary btn-block" data-go>去登录</button>`,
+    onMount: (el) => {
+      el.querySelector('[data-copy]').onclick = () => {
+        const txt = `白事账务 ${r.deceased_name}（${r.case_code}）\n` + r.accounts.map((a) => `${a.label}：${a.username} / ${a.password}`).join('\n');
+        navigator.clipboard?.writeText(txt).then(() => toast('已复制')).catch(() => toast('复制失败，请手动记录'));
+      };
+      el.querySelector('[data-go]').onclick = () => {
+        closeModal();
+        location.hash = '#/';
+        renderLogin();
+      };
+    },
+  });
+}
+
+/* ---------- 外壳 ---------- */
+function navHtml() {
+  if (S.me.role === 'admin') {
+    return `<div class="nav-item ${S.route === 'admin' ? 'active' : ''}" data-nav="admin"><span class="ico">⚙</span>系统管理</div>`;
+  }
+  return NAV.map((n) => {
+    let extra = '';
+    if (n.k === 'days' && S.todo.days > 0) extra = ` <span class="badge" style="background:var(--accent);color:#fff;border-color:var(--accent)">${S.todo.days}</span>`;
+    return `<div class="nav-item ${S.route === n.k ? 'active' : ''}" data-nav="${n.k}"><span class="ico">${n.ico}</span>${n.label}${extra}</div>`;
+  }).join('');
+}
+
+function shellHtml(inner, title) {
+  const role = S.me.role;
+  const roleCls = role === 'admin' ? 'admin' : role === 'bookkeeper' ? 'jz' : 'js';
+  const roleTxt = role === 'admin' ? '系统管理员' : role === 'bookkeeper' ? '记账人' : '家属';
+  const c = S.caseInfo || {};
+  const tabs = (role === 'admin'
+    ? [{ k: 'admin', label: '管理', ico: '⚙' }]
+    : NAV
+  )
+    .map((n) => {
+      let dot = '';
+      if (n.k === 'days' && S.todo.days > 0) dot = '<span style="position:absolute;transform:translate(14px,-4px);width:7px;height:7px;background:var(--accent);border-radius:50%"></span>';
+      return `<div class="tab ${S.route === n.k ? 'active' : ''}" data-nav="${n.k}"><span class="ico" style="position:relative">${n.ico}${dot}</span>${n.label.replace('导出与设置', '更多')}</div>`;
+    })
+    .join('');
+
+  return `<div class="shell">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="logo">白事账务</div>
+        <div class="sub">${esc(c.deceased_name || '')}${c.code ? ' · ' + esc(c.code) : ''}</div>
+      </div>
+      ${navHtml()}
+      <div class="foot">
+        <div>${roleTxt}：${esc(S.me.username)}</div>
+        <div style="margin-top:8px"><a href="javascript:void 0" data-logout>退出登录</a></div>
+      </div>
+    </aside>
+    <div class="main">
+      <header class="topbar">
+        <div class="grow" style="flex:1;min-width:0">
+          <div class="title">${esc(title || '')}</div>
+          <div class="meta">${esc(c.deceased_name || '系统管理')}${c.code ? ' · ' + esc(c.code) : ''}</div>
+        </div>
+        <span class="badge ${roleCls}">${roleTxt}</span>
+        <button class="btn btn-sm no-print" data-logout style="min-height:32px;padding:4px 10px">退出</button>
+      </header>
+      <main class="content" id="content">${inner}</main>
+    </div>
+    <nav class="tabbar">${tabs}</nav>
+  </div>`;
+}
+
+function bindShell() {
+  $$('[data-nav]').forEach((el) => {
+    el.onclick = () => {
+      const r = el.dataset.nav;
+      if (r === S.route) return;
+      location.hash = '#/' + r;
+      S.route = r;
+      render();
+    };
+  });
+  $$('[data-logout]').forEach((el) => {
+    el.onclick = async () => {
+      await api('/api/logout', { method: 'POST' }).catch(() => {});
+      S.me = null;
+      location.hash = '#/';
+      renderLogin();
+    };
+  });
+}
+
+/* ---------- 渲染调度 ---------- */
+function render() {
+  if (!S.me) return renderLogin();
+  if (S.me.role === 'admin') return renderAdmin();
+  const map = {
+    home: renderHome,
+    expenses: renderExpenses,
+    gifts: renderGifts,
+    redpacket: renderRedPacket,
+    days: renderDays,
+    export: renderExport,
+  };
+  const fn = map[S.route] || renderHome;
+  fn();
+}
+
+async function refreshCurrent(silent = false) {
+  const map = {
+    home: renderHome,
+    expenses: renderExpenses,
+    gifts: renderGifts,
+    redpacket: renderRedPacket,
+    days: renderDays,
+  };
+  const fn = map[S.route];
+  if (fn) await fn(silent);
+}
+
+/* ---------- 总览 ---------- */
+async function renderHome(silent) {
+  let content = $('#content');
+  if (!silent || !content) {
+    $('#app').innerHTML = shellHtml('<div class="empty">加载中…</div>', '总览');
+    bindShell();
+    content = $('#content');
+  }
+  let d;
+  try {
+    d = await api('/api/overview');
+  } catch (e) {
+    return toast(e.message);
+  }
+  S.todo.days = d.todo_days.filter((x) => x.status === 'submitted').length;
+  S.todo.approvals = d.todo_approvals.length;
+  S.caseInfo = { ...(S.caseInfo || {}), ...d.case };
+  const st = d.stats;
+  const isWriter = S.me.role === 'bookkeeper';
+  const isFam = S.me.role === 'family';
+
+  const todoHtml =
+    isFam && (d.todo_days.length || d.todo_approvals.length)
+      ? `<div class="card" style="border-color:#eed6d2;background:linear-gradient(180deg,#fff8f7,#fffdf8)">
+          <div class="card-head"><h3 style="color:var(--accent)">待你处理</h3><span class="badge">${d.todo_days.length + d.todo_approvals.length} 项</span></div>
+          <div class="list">
+          ${d.todo_days
+            .map(
+              (x) => `<div class="row"><div class="grow"><div class="t">${esc(shortDate(x.day))} 日核算${x.status === 'rejected' ? '（你已提异议）' : '待确认'}</div>
+              <div class="s">记账人已提交，请核对金额</div></div>
+              <button class="btn btn-sm btn-primary" data-goday="${esc(x.day)}">去核对</button></div>`
+            )
+            .join('')}
+          ${d.todo_approvals
+            .map(
+              (x) => `<div class="row"><div class="grow"><div class="t">${x.type === 'expense' ? '大额支出待审批' : '解锁申请待处理'}</div>
+              <div class="s">${esc(x.type === 'expense' ? '超出阈值的一笔支出' : JSON.parse(x.payload || '{}').day || '')}</div></div>
+              <button class="btn btn-sm" data-goappr="1">查看</button></div>`
+            )
+            .join('')}
+          </div>
+        </div>`
+      : '';
+
+  const writerHtml = isWriter
+    ? `<div class="btn-row" style="margin:2px 0 14px">
+        <button class="btn btn-primary" data-add-expense>− 记一笔支出</button>
+        <button class="btn btn-green" data-add-gift>＋ 记一笔礼金</button>
+      </div>`
+    : '';
+
+  const pendingHtml =
+    st.pending_expenses > 0
+      ? `<div class="notice">有 ${st.pending_expenses} 笔支出超过审批阈值，正在等家属确认，暂未计入合计。</div>`
+      : '';
+
+  content.innerHTML = `
+    ${todoHtml}
+    ${writerHtml}
+    ${pendingHtml}
+    <div class="stats">
+      <div class="stat income"><div class="k">收入合计</div><div class="v">${money(st.income_cents)}</div><div class="d">${st.income_count} 笔随礼</div></div>
+      <div class="stat expense"><div class="k">支出合计</div><div class="v">${money(st.expense_cents)}</div><div class="d">${st.expense_count} 笔采购</div></div>
+      <div class="stat balance"><div class="k">现金结余</div><div class="v">${money(st.cash_balance)}</div><div class="d">现金收 ${money(st.income_cash)} − 支 ${money(st.expense_cash)}</div></div>
+      <div class="stat"><div class="k">线上结余（微信等）</div><div class="v">${money(st.online_balance)}</div><div class="d">收 ${money(st.income_online)} · 支 ${money(st.expense_online)}</div></div>
+    </div>
+
+    <div class="card" style="margin-top:14px">
+      <div class="card-head"><h3>回礼红包</h3><a href="#/redpacket" data-nav="redpacket" class="muted">明细 →</a></div>
+      <div class="row" style="border:none;padding-top:0">
+        <div class="grow">
+          <div class="t">已发 ${st.packets_sent} / ${st.packets_total || '—'} 个</div>
+          <div class="bar"><i style="width:${st.packets_total ? Math.min(100, (st.packets_sent / st.packets_total) * 100) : 0}%"></i></div>
+          <div class="s">${st.rp_unit_cents ? `单个 ${money(st.rp_unit_cents)} · 预算 ${money(st.rp_total_cents)}` : '记账人尚未设置红包金额'}</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><h3>最近支出</h3><a href="#/expenses" data-nav="expenses" class="muted">全部 →</a></div>
+      <div class="list">
+        ${
+          d.recent_expenses.length
+            ? d.recent_expenses
+                .map(
+                  (x) => `<div class="row"><div class="grow"><div class="t">${esc(x.item_name)}</div>
+                <div class="s">${esc(x.entry_date)}${x.buyer ? ' · ' + esc(x.buyer) : ''} ${x.status === 'pending' ? '<span class="tag pending">待审批</span>' : ''}</div></div>
+                <div class="amt out">${money(x.total_cents)}</div></div>`
+                )
+                .join('')
+            : `<div class="empty" style="padding:24px"><div class="big">－</div>还没有支出记录</div>`
+        }
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><h3>最近随礼</h3><a href="#/gifts" data-nav="gifts" class="muted">全部 →</a></div>
+      <div class="list">
+        ${
+          d.recent_gifts.length
+            ? d.recent_gifts
+                .map(
+                  (x) => `<div class="row"><div class="grow"><div class="t">${esc(
+                    x.type === 'group' ? x.group_name : x.first_name || '—'
+                  )}${x.type === 'group' ? ` <span class="tag">${x.member_count}人</span>` : ''}</div>
+                <div class="s">${esc(x.entry_date)}</div></div>
+                <div class="amt in">${money(x.total_cents)}</div></div>`
+                )
+                .join('')
+            : `<div class="empty" style="padding:24px"><div class="big">＋</div>还没有随礼记录</div>`
+        }
+      </div>
+    </div>
+    <div style="height:10px"></div>`;
+
+  bindShell();
+  $$('[data-goday]').forEach((b) => (b.onclick = () => { location.hash = '#/days'; S.route = 'days'; render(); }));
+  $$('[data-goappr]').forEach((b) => (b.onclick = () => openApprovals()));
+  const ae = $('[data-add-expense]');
+  if (ae) ae.onclick = () => openExpenseForm(null, () => renderHome());
+  const ag = $('[data-add-gift]');
+  if (ag) ag.onclick = () => openGiftForm(null, () => renderHome());
+}

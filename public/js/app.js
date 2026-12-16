@@ -18,8 +18,13 @@ const NAV = [
 
 window.addEventListener('DOMContentLoaded', boot);
 window.addEventListener('hashchange', () => {
-  if (!S.me) return;
   const r = routeFromHash();
+  if (!S.me) {
+    // 未登录时也要能切到「申请开通」页
+    if (r === 'register') renderRegister();
+    else renderLogin();
+    return;
+  }
   if (r && r !== S.route) {
     S.route = r;
     render();

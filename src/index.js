@@ -334,6 +334,7 @@ async function route(request, env, url) {
         start_date: c.start_date,
         status: c.status,
         threshold_cents: c.threshold_cents,
+        cig_approval: c.cig_approval,
         rp_count: c.rp_count,
         rp_unit_cents: c.rp_unit_cents,
       },
@@ -446,9 +447,9 @@ async function route(request, env, url) {
     ).bind(c.id, today).all();
     const todayGift = await env.DB.prepare(
       `SELECT g.id, g.entry_date, g.type, g.group_name, g.total_cents, g.status, g.packet_count, g.pay_method,
-        g.wreath_flag, g.wreath_count, g.wreath_cents,
-        (SELECT name FROM gift_members m WHERE m.gift_id = g.id LIMIT 1) AS first_name,
-        (SELECT COUNT(*) FROM gift_members m WHERE m.gift_id = g.id) AS member_count
+              g.wreath_flag, g.wreath_count, g.wreath_cents,
+              (SELECT name FROM gift_members m WHERE m.gift_id = g.id LIMIT 1) AS first_name,
+              (SELECT COUNT(*) FROM gift_members m WHERE m.gift_id = g.id) AS member_count
        FROM gifts g WHERE g.case_id = ? AND g.entry_date = ? ORDER BY g.created_at DESC LIMIT 200`
     ).bind(c.id, today).all();
     // 其它日期：只给按天的笔数与金额，点开再按日期拉明细
@@ -469,7 +470,7 @@ async function route(request, env, url) {
       "SELECT id, type, payload, requested_at FROM approvals WHERE case_id = ? AND status = 'pending' ORDER BY requested_at DESC"
     ).bind(c.id).all();
     const { results: cigs } = await env.DB.prepare(
-      `SELECT g.id, g.name, g.unit, g.qty, COALESCE(SUM(l.qty),0) AS used
+      `SELECT g.id, g.name, g.unit, g.qty, COALESCE(SUM(CASE WHEN l.status = 'approved' THEN l.qty ELSE 0 END),0) AS used
        FROM cigarettes g LEFT JOIN cigarette_logs l ON l.cig_id = g.id
        WHERE g.case_id = ? GROUP BY g.id ORDER BY g.created_at ASC`
     ).bind(c.id).all();
@@ -808,9 +809,19 @@ async function route(request, env, url) {
       'SELECT l.*, g.name AS cig_name FROM cigarette_logs l JOIN cigarettes g ON g.id = l.cig_id WHERE l.case_id = ? ORDER BY l.entry_date DESC, l.created_at DESC LIMIT 300'
     ).bind(c.id).all();
     const used = {};
-    for (const l of logs) used[l.cig_id] = (used[l.cig_id] || 0) + (l.qty || 0);
-    const items = cigs.map((g) => ({ ...g, used: used[g.id] || 0, left: (g.qty || 0) - (used[g.id] || 0) }));
-    return ok({ items, logs, can_write: isWriter });
+    const waiting = {};
+    for (const l of logs) {
+      if (l.status === 'rejected') continue;
+      if (l.status === 'pending') { waiting[l.cig_id] = (waiting[l.cig_id] || 0) + (l.qty || 0); continue; }
+      used[l.cig_id] = (used[l.cig_id] || 0) + (l.qty || 0);
+    }
+    const items = cigs.map((g) => ({
+      ...g,
+      used: used[g.id] || 0,
+      waiting: waiting[g.id] || 0,
+      left: (g.qty || 0) - (used[g.id] || 0),
+    }));
+    return ok({ items, logs, can_write: isWriter, cig_approval: Number(c.cig_approval) === 1 });
   }
 
   if (p === '/api/cigs' && m === 'POST') {
@@ -853,11 +864,27 @@ async function route(request, env, url) {
     const qty = Number(b.qty) || 0;
     if (qty <= 0) return bad('请填写领用数量');
     const day = /^\d{4}-\d{2}-\d{2}$/.test(String(b.entry_date || '')) ? b.entry_date : todayIso();
+    const person = String(b.person || '').trim().slice(0, 20);
+    const purpose = String(b.purpose || '').trim().slice(0, 60);
+    const needAppr = Number(c.cig_approval) === 1;      // 案件开了「香烟领取审批」
+    const logId = crypto.randomUUID();
     await env.DB.prepare(
-      'INSERT INTO cigarette_logs (id,case_id,cig_id,entry_date,person,qty,purpose,created_by,created_at) VALUES (?,?,?,?,?,?,?,?,?)'
-    ).bind(crypto.randomUUID(), c.id, cigId, day, String(b.person || '').trim().slice(0, 20), qty, String(b.purpose || '').trim().slice(0, 60), user.id, nowIso()).run();
+      'INSERT INTO cigarette_logs (id,case_id,cig_id,entry_date,person,qty,purpose,status,created_by,created_at) VALUES (?,?,?,?,?,?,?,?,?,?)'
+    ).bind(logId, c.id, cigId, day, person, qty, purpose, needAppr ? 'pending' : 'approved', user.id, nowIso()).run();
+
+    if (needAppr) {
+      await env.DB.prepare(
+        'INSERT INTO approvals (id,case_id,type,ref_id,payload,status,requested_by,requested_at) VALUES (?,?,?,?,?,?,?,?)'
+      ).bind(
+        crypto.randomUUID(), c.id, 'cig_out', logId,
+        JSON.stringify({ cig_id: cigId, name: g.name, unit: g.unit || '包', qty, person, purpose, day }),
+        'pending', user.id, nowIso()
+      ).run();
+      await audit(env, c.id, user.id, 'cig.out.request', `${g.name} ${qty}`);
+      return ok({ pending: true });
+    }
     await audit(env, c.id, user.id, 'cig.out', `${g.name} ${qty}`);
-    return ok();
+    return ok({ pending: false });
   }
 
   if (p.match(/^\/api\/cigs\/[^/]+$/) && m === 'DELETE') {
@@ -1023,6 +1050,10 @@ async function route(request, env, url) {
       await env.DB.prepare('UPDATE expenses SET status=? WHERE id=? AND case_id=?')
         .bind(approve ? 'normal' : 'rejected', a.ref_id, c.id).run();
     }
+    if (a.type === 'cig_out') {
+      await env.DB.prepare('UPDATE cigarette_logs SET status=? WHERE id=? AND case_id=?')
+        .bind(approve ? 'approved' : 'rejected', a.ref_id, c.id).run();
+    }
     if (a.type === 'unlock_day' && approve) {
       const day = JSON.parse(a.payload || '{}').day || a.ref_id;
       await env.DB.prepare("UPDATE day_settlements SET status='open', confirmed_at=NULL, confirmed_by=NULL WHERE case_id=? AND day=?")
@@ -1144,8 +1175,16 @@ async function route(request, env, url) {
   if (p === '/api/case/meta' && m === 'PUT') {
     if (!isWriter) return bad('家属账号为只读', 403);
     const b = await body();
-    await env.DB.prepare('UPDATE cases SET threshold_cents=? WHERE id=?')
-      .bind(yuan(b.threshold_cents), c.id).run();
+    const cigAppr = b.cig_approval === undefined ? null : b.cig_approval ? 1 : 0;
+    if (cigAppr === null) {
+      await env.DB.prepare('UPDATE cases SET threshold_cents=? WHERE id=?')
+        .bind(yuan(b.threshold_cents), c.id).run();
+    } else if (b.threshold_cents === undefined) {
+      await env.DB.prepare('UPDATE cases SET cig_approval=? WHERE id=?').bind(cigAppr, c.id).run();
+    } else {
+      await env.DB.prepare('UPDATE cases SET threshold_cents=?, cig_approval=? WHERE id=?')
+        .bind(yuan(b.threshold_cents), cigAppr, c.id).run();
+    }
     return ok();
   }
 

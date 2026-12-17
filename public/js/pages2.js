@@ -6,7 +6,7 @@ const dayTagCls = (s) => ({ open: '', submitted: 'pending', confirmed: 'confirme
 
 /* ---------- 回礼红包 ---------- */
 async function renderRedPacket(silent) {
-  if (!silent) await viewShell('回礼红包');
+  if (!silent) await viewShell('回礼 / 红包');
   const content = $('#content');
   if (!content) return;
   let d;
@@ -28,7 +28,7 @@ async function renderRedPacket(silent) {
         <div style="margin-left:auto;text-align:right" class="muted">剩余 <b style="color:var(--ink);font-size:16px">${d.packets_total ? left : '—'}</b> 个</div>
       </div>
       <div class="bar"><i style="width:${pct}%"></i></div>
-      <div class="muted">随礼回礼 ${d.packets_from_gifts} 个 + 单独发放 ${d.packets_extra} 个${d.packets_extra_money ? '（' + money(d.packets_extra_money) + '）' : ''}${
+      <div class="muted">只算随礼里勾选的「回礼红包」${d.packets_from_gifts} 个${
         over ? ' · <span style="color:#a02121">已超出预算</span>' : ''
       }</div>
       <div class="inline-hint">单个红包 ${d.rp_unit_cents ? money(d.rp_unit_cents) : '—'} · 预算总额 ${d.rp_total_cents ? money(d.rp_total_cents) : '—'}
@@ -50,21 +50,32 @@ async function renderRedPacket(silent) {
     }
 
     <div class="card">
-      <div class="card-head"><h3>单独发放记录</h3>${isWriter() ? '<button class="btn btn-sm" data-addrp>＋ 登记</button>' : ''}</div>
+      <div class="card-head"><h3>单独发放红包</h3>${isWriter() ? '<button class="btn btn-sm" data-addrp>＋ 登记</button>' : ''}</div>
+      <div style="display:flex;align-items:flex-end;gap:14px;margin-bottom:6px">
+        <div>
+          <div class="muted" style="font-size:12px">共发放</div>
+          <div style="font-size:22px;font-weight:650;color:var(--accent)">${d.packets_extra_money || 0 ? money(d.packets_extra_money) : '¥0'}</div>
+        </div>
+        <div class="muted">${d.packets_extra || 0} 个 · 已计入支出合计</div>
+      </div>
       <div class="list">
         ${
           d.items.length
             ? d.items
-                .map(
-                  (x) => `<div class="row"><div class="grow"><div class="t">${esc(x.name || '未署名')}${x.amount_cents ? ` <span class="tag">${money(x.amount_cents)}</span>` : ''}${x.count ? ` <span class="tag">${x.count} 个</span>` : ''}</div>
-                <div class="s">${esc(x.entry_date)}${x.purpose ? ' · ' + esc(x.purpose) : x.note ? ' · ' + esc(x.note) : ''}</div></div>
-                ${isWriter() ? `<button class="btn btn-sm" data-delrp="${x.id}">删除</button>` : ''}</div>`
-                )
+                .map((x) => {
+                  const q = x.qty || x.count || 1;
+                  const unit = q ? Math.round((x.amount_cents || 0) / q) : 0;
+                  const moneyTxt = x.amount_cents ? `<span class="amt out">${money(x.amount_cents)}</span>` : '';
+                  const detail = x.amount_cents ? `${money(unit)} × ${q} 个` : `${q} 个`;
+                  return `<div class="row"><div class="grow"><div class="t">${esc(x.name || '未署名')} ${moneyTxt}</div>
+                <div class="s">${esc(x.entry_date)} · ${detail}${x.purpose ? ' · ' + esc(x.purpose) : x.note ? ' · ' + esc(x.note) : ''}</div></div>
+                ${isWriter() ? `<button class="btn btn-sm" data-delrp="${x.id}">删除</button>` : ''}</div>`;
+                })
                 .join('')
-            : '<div class="empty" style="padding:26px">还没有单独发放记录<br><span class="muted">（给帮忙的邻居、司机、厨师等，与随礼无关的红包记这里）</span></div>'
+            : '<div class="empty" style="padding:26px">还没有单独发放记录<br><span class="muted">（给帮忙的邻居、司机、厨师等，跟随礼回礼是两套数据，分开统计）</span></div>'
         }
       </div>
-      <div class="inline-hint">单独发放的金额会<b>立即计入支出合计</b>，个数按「金额 ÷ 单个红包金额」自动折算。</div>
+      <div class="inline-hint">这一块与上面「回礼红包」进度<b>互不相干</b>：单独发放的金额<b>立即计入支出合计</b>，不计入红包进度。</div>
     </div>
     <div style="height:10px"></div>`;
 
@@ -101,13 +112,30 @@ async function renderRedPacket(silent) {
         body: `
           <div class="field"><label>日期</label><input class="input" id="rd-date" type="date" value="${todayStr()}"></div>
           <div class="field"><label>姓名</label><input class="input" id="rd-name" placeholder="谁领的红包，如 王师傅"></div>
-          <div class="field"><label>红包金额（元）</label><input class="input" id="rd-amount" type="number" inputmode="decimal" placeholder="如 200">
-            <div class="inline-hint">${d.rp_unit_cents ? `按单个 ${money(d.rp_unit_cents)} 折算，会自动算个数` : '还没设置单个红包金额，个数需要自己填'}</div>
+          <div class="grid2">
+            <div class="field"><label>每个红包金额（元）</label><input class="input" id="rd-amount" type="number" inputmode="decimal" placeholder="如 200"></div>
+            <div class="field"><label>数量</label><input class="input" id="rd-qty" type="number" inputmode="numeric" min="1" value="1"></div>
+          </div>
+          <div class="card" style="box-shadow:none;background:var(--surface-2);padding:10px 14px;margin-bottom:12px">
+            <div style="display:flex;justify-content:space-between;align-items:center">
+              <span class="muted">这一笔合计（计入支出）</span>
+              <b style="font-size:18px;color:var(--accent)" id="rd-sum">¥0</b>
+            </div>
           </div>
           <div class="field"><label>用途</label><input class="input" id="rd-purpose" placeholder="如 炒菜师傅 / 司机 / 抬棺"></div>`,
         foot: `<button class="btn btn-block" data-c>取消</button><button class="btn btn-primary btn-block" data-s>保存</button>`,
         onMount: (el) => {
           el.querySelector('[data-c]').onclick = closeModal;
+          const aEl = el.querySelector('#rd-amount');
+          const qEl = el.querySelector('#rd-qty');
+          const sumEl = el.querySelector('#rd-sum');
+          const calcSum = () => {
+            const a = Number(aEl.value) || 0;
+            const q = Math.max(1, Number(qEl.value) || 1);
+            sumEl.textContent = money(Math.round(a * q * 100));
+          };
+          aEl.oninput = calcSum;
+          qEl.oninput = calcSum;
           el.querySelector('[data-s]').onclick = async () => {
             try {
               await api('/api/rp/distributions', {
@@ -115,7 +143,8 @@ async function renderRedPacket(silent) {
                 body: {
                   entry_date: el.querySelector('#rd-date').value,
                   name: el.querySelector('#rd-name').value.trim(),
-                  amount_cents: Math.round((Number(el.querySelector('#rd-amount').value) || 0) * 100),
+                  unit_cents: Math.round((Number(aEl.value) || 0) * 100),
+                  qty: Math.max(1, Number(qEl.value) || 1),
                   purpose: el.querySelector('#rd-purpose').value.trim(),
                 },
               });

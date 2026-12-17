@@ -230,13 +230,19 @@ async function openApprovals() {
             try {
               p = JSON.parse(x.payload || '{}');
             } catch {}
+            const title =
+              x.type === 'expense' ? '大额支出审批' : x.type === 'cig_out' ? '香烟领取审批' : '解锁已确认日期';
+            const detail =
+              x.type === 'expense'
+                ? `${esc(p.item_name || '支出')} · ${money(p.total_cents || 0)}`
+                : x.type === 'cig_out'
+                ? `${esc(p.name || '香烟')} ${p.qty} ${esc(p.unit || '包')} · ${esc(p.person || '未记姓名')}${
+                    p.purpose ? ' · ' + esc(p.purpose) : ''
+                  } · ${esc(p.day || '')}`
+                : `${esc(p.day || '')} · ${esc(p.reason || '未填原因')}`;
             return `<div class="card" style="box-shadow:none;margin-bottom:10px">
-              <div style="font-weight:600">${x.type === 'expense' ? '大额支出审批' : '解锁已确认日期'}</div>
-              <div class="muted" style="margin:4px 0 10px">${
-                x.type === 'expense'
-                  ? `${esc(p.item_name || '支出')} · ${money(p.total_cents || 0)}`
-                  : `${esc(p.day || '')} · ${esc(p.reason || '未填原因')}`
-              }</div>
+              <div style="font-weight:600">${title}</div>
+              <div class="muted" style="margin:4px 0 10px">${detail}</div>
               <div class="btn-row">
                 <button class="btn btn-sm btn-green" data-ap="${x.id}">同意</button>
                 <button class="btn btn-sm btn-danger" data-rj="${x.id}">不同意</button>
@@ -306,6 +312,11 @@ async function renderExport(silent) {
               <input class="input" id="thr" type="number" inputmode="decimal" value="${c.threshold_cents ? yuanNum(c.threshold_cents) : ''}" placeholder="0 表示不启用">
               <div class="inline-hint">单笔支出 ≥ 该金额时，需家属在手机上同意后才计入合计</div>
             </div>
+            <div class="field" style="margin:14px 0 8px;padding-top:14px;border-top:1px dashed var(--line)">
+              <label>香烟领取审批</label>
+              <label class="chk" style="margin-top:6px"><input type="checkbox" id="cig-appr" ${Number(c.cig_approval) === 1 ? 'checked' : ''}> 香烟领用需家属确认</label>
+              <div class="inline-hint">打开后，记账人每次领用香烟都要家属在手机上同意，同意后才从余量里扣；关掉则领用即登记扣减。</div>
+            </div>
             <button class="btn btn-block" id="thr-save">保存</button>
           </div>`
         : ''
@@ -345,8 +356,13 @@ async function renderExport(silent) {
   if (ts)
     ts.onclick = async () => {
       try {
-        await api('/api/case/meta', { method: 'PUT', body: { threshold_cents: Number($('#thr').value) || 0 } });
+        const cigAppr = $('#cig-appr').checked ? 1 : 0;
+        await api('/api/case/meta', {
+          method: 'PUT',
+          body: { threshold_cents: Number($('#thr').value) || 0, cig_approval: cigAppr },
+        });
         S.caseInfo.threshold_cents = Math.round((Number($('#thr').value) || 0) * 100);
+        S.caseInfo.cig_approval = cigAppr;
         toast('已保存');
       } catch (e) {
         toast(e.message);
@@ -566,11 +582,15 @@ async function renderCigs(silent) {
   const items = d.items || [];
   const logs = d.logs || [];
   const totalLeft = items.reduce((s, x) => s + (x.left || 0), 0);
+  const totalWait = items.reduce((s, x) => s + (x.waiting || 0), 0);
+  const cigAppr = !!d.cig_approval;
 
   content.innerHTML = `
     <div class="card">
       <div class="card-head"><h3>库存概览</h3>${isWriter() ? '<button class="btn btn-sm" data-addcig>＋ 入库</button>' : ''}</div>
-      <div class="muted">合计还剩 <b style="color:var(--ink);font-size:16px">${totalLeft}</b> 包</div>
+      <div class="muted">合计还剩 <b style="color:var(--ink);font-size:16px">${totalLeft}</b> 包${
+        totalWait ? `<span style="color:#b8791f"> · 另有 ${totalWait} 包待家属确认</span>` : ''
+      }</div>
       <div class="list" style="margin-top:8px">
         ${
           items.length
@@ -578,7 +598,7 @@ async function renderCigs(silent) {
                 .map(
                   (x) => `<div class="row" style="padding-left:0;padding-right:0">
               <div class="grow"><div class="t">${esc(x.name)}</div>
-                <div class="s">入库 ${x.qty} ${esc(x.unit || '包')} · 已领 ${x.used} ${esc(x.unit || '包')}${x.entry_date ? ' · ' + esc(x.entry_date) : ''}</div>
+                <div class="s">入库 ${x.qty} ${esc(x.unit || '包')} · 已领 ${x.used} ${esc(x.unit || '包')}${x.waiting ? ` · <span style="color:#b8791f">待确认 ${x.waiting}</span>` : ''}${x.entry_date ? ' · ' + esc(x.entry_date) : ''}</div>
                 <div class="bar" style="margin-top:6px"><i style="width:${x.qty ? Math.min(100, (x.used / x.qty) * 100) : 0}%"></i></div>
               </div>
               <div style="text-align:right">
@@ -600,7 +620,13 @@ async function renderCigs(silent) {
           logs.length
             ? logs
                 .map(
-                  (x) => `<div class="row"><div class="grow"><div class="t">${esc(x.person || '未记姓名')} 领走 ${x.qty} ${esc(x.cig_unit || '包')} ${esc(x.cig_name)}</div>
+                  (x) => `<div class="row"><div class="grow"><div class="t">${esc(x.person || '未记姓名')} 领走 ${x.qty} ${esc(x.cig_unit || '包')} ${esc(x.cig_name)}${
+                    x.status === 'pending'
+                      ? ' <span class="tag" style="background:#fbf1e0;color:#b8791f">待确认</span>'
+                      : x.status === 'rejected'
+                      ? ' <span class="tag tag-void">已驳回</span>'
+                      : ''
+                  }</div>
               <div class="s">${esc(x.entry_date)}${x.purpose ? ' · ' + esc(x.purpose) : ''}</div></div></div>`
                 )
                 .join('')
@@ -665,13 +691,15 @@ async function renderCigs(silent) {
             <div class="field"><label>日期</label><input class="input" id="co-date" type="date" value="${todayStr()}"></div>
           </div>
           <div class="field"><label>用途</label><input class="input" id="co-purpose" placeholder="如 给客人抽 / 打牌的人 / 炒菜师傅"></div>
-          <div class="inline-hint">当前还剩 ${it ? it.left : '—'} ${esc((it && it.unit) || '包')}</div>`,
+          <div class="inline-hint">当前还剩 ${it ? it.left : '—'} ${esc((it && it.unit) || '包')}${
+            cigAppr ? '<br><b style="color:#b8791f">已开启「香烟领取审批」：保存后要家属在手机上同意，同意后才从余量里扣。</b>' : ''
+          }</div>`,
         foot: `<button class="btn btn-block" data-c>取消</button><button class="btn btn-primary btn-block" data-s>保存</button>`,
         onMount: (el) => {
           el.querySelector('[data-c]').onclick = closeModal;
           el.querySelector('[data-s]').onclick = async () => {
             try {
-              await api(`/api/cigs/${b.dataset.out}/logs`, {
+              const r = await api(`/api/cigs/${b.dataset.out}/logs`, {
                 method: 'POST',
                 body: {
                   person: el.querySelector('#co-person').value.trim(),
@@ -681,7 +709,7 @@ async function renderCigs(silent) {
                 },
               });
               closeModal();
-              toast('已登记领用');
+              toast(r && r.pending ? '已提交，等家属确认后扣余量' : '已登记领用');
               renderCigs();
             } catch (e) {
               toast(e.message);

@@ -438,16 +438,30 @@ async function route(request, env, url) {
 
   if (p === '/api/overview' && m === 'GET') {
     const stats = await caseStats(env, c);
-    const recentExp = await env.DB.prepare(
-      `SELECT id, entry_date, item_name, total_cents, buyer, status FROM expenses WHERE case_id = ?
-       ORDER BY created_at DESC LIMIT 6`
-    ).bind(c.id).all();
-    const recentGift = await env.DB.prepare(
-      `SELECT g.id, g.entry_date, g.type, g.group_name, g.total_cents, g.status,
+    const today = todayIso();
+    // 今日明细（全部），用于总览「今日支出 / 今日随礼」
+    const todayExp = await env.DB.prepare(
+      `SELECT id, entry_date, item_name, total_cents, buyer, status FROM expenses
+       WHERE case_id = ? AND entry_date = ? ORDER BY created_at DESC LIMIT 200`
+    ).bind(c.id, today).all();
+    const todayGift = await env.DB.prepare(
+      `SELECT g.id, g.entry_date, g.type, g.group_name, g.total_cents, g.status, g.packet_count,
+              g.wreath_flag, g.wreath_count, g.wreath_cents,
               (SELECT name FROM gift_members m WHERE m.gift_id = g.id LIMIT 1) AS first_name,
               (SELECT COUNT(*) FROM gift_members m WHERE m.gift_id = g.id) AS member_count
-       FROM gifts g WHERE g.case_id = ? ORDER BY g.created_at DESC LIMIT 6`
-    ).bind(c.id).all();
+       FROM gifts g WHERE g.case_id = ? AND g.entry_date = ? ORDER BY g.created_at DESC LIMIT 200`
+    ).bind(c.id, today).all();
+    // 其它日期：只给按天的笔数与金额，点开再按日期拉明细
+    const olderExp = await env.DB.prepare(
+      `SELECT entry_date AS day, COUNT(*) AS cnt, SUM(total_cents) AS sum_cents
+       FROM expenses WHERE case_id = ? AND entry_date <> ? AND status <> 'void'
+       GROUP BY entry_date ORDER BY entry_date DESC LIMIT 40`
+    ).bind(c.id, today).all();
+    const olderGift = await env.DB.prepare(
+      `SELECT entry_date AS day, COUNT(*) AS cnt, SUM(total_cents) AS sum_cents
+       FROM gifts WHERE case_id = ? AND entry_date <> ? AND status <> 'void'
+       GROUP BY entry_date ORDER BY entry_date DESC LIMIT 40`
+    ).bind(c.id, today).all();
     const todoDays = await env.DB.prepare(
       "SELECT day, status FROM day_settlements WHERE case_id = ? AND status IN ('submitted','rejected') ORDER BY day DESC"
     ).bind(c.id).all();
@@ -462,8 +476,13 @@ async function route(request, env, url) {
     return ok({
       stats,
       cigarettes: cigs.map((x) => ({ ...x, left: (x.qty || 0) - (x.used || 0) })),
-      recent_expenses: recentExp.results,
-      recent_gifts: recentGift.results,
+      today,
+      today_expenses: todayExp.results,
+      today_gifts: todayGift.results,
+      older_expense_days: olderExp.results,
+      older_gift_days: olderGift.results,
+      recent_expenses: todayExp.results,
+      recent_gifts: todayGift.results,
       todo_days: todoDays.results,
       todo_approvals: todoAppr.results,
       case: { code: c.code, deceased_name: c.deceased_name, status: c.status, threshold_cents: c.threshold_cents },

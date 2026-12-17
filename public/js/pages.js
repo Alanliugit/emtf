@@ -32,7 +32,7 @@ async function renderExpenses(silent) {
   const live = items.filter((x) => x.status === 'normal');
   const total = live.reduce((s, x) => s + x.total_cents, 0);
   const cash = live.filter((x) => x.pay_method === 'cash').reduce((s, x) => s + x.total_cents, 0);
-  const groups = dayGroup(items);
+  const cats = [...new Set(items.map((x) => x.category || '其他'))].filter((c) => !CATS.includes(c) && c !== '其他');
 
   content.innerHTML = `
     <div class="card" style="display:flex;align-items:center;gap:14px;flex-wrap:wrap">
@@ -44,42 +44,85 @@ async function renderExpenses(silent) {
       ${isWriter() ? `<button class="btn btn-primary" data-add>＋ 记一笔支出</button>` : ''}
     </div>
 
-    ${
-      groups.length
-        ? groups
-            .map(([day, rows]) => {
-              const sum = rows.filter((r) => r.status === 'normal').reduce((s, x) => s + x.total_cents, 0);
-              return `<div class="card">
-                <div class="day-head"><span class="d">${esc(shortDate(day))}</span>
-                  <span style="margin-left:auto">支出 <b style="color:var(--accent)">${money(sum)}</b> · ${rows.length} 笔</span></div>
-                <div class="list">
-                  ${rows
-                    .map(
-                      (x, ri) => `<div class="row" data-exp="${x.id}" style="cursor:pointer">
-                        <span class="row-no">${ri + 1}</span>
-                        <div class="grow">
-                          <div class="t">${esc(x.item_name)} ${x.status === 'void' ? '<span class="tag void">已作废</span>' : ''}${x.status === 'pending' ? '<span class="tag pending">待家属审批</span>' : ''}${x.status === 'rejected' ? '<span class="tag rejected">未通过</span>' : ''}</div>
-                          <div class="s">${x.qty}${esc(x.unit || '')} × ${money(x.unit_price_cents)} · ${esc(x.category || '其他')}${
-                            x.buyer ? ' · ' + esc(x.buyer) : ''
-                          } ${x.file_count ? ' · <span title="发票">📎' + x.file_count + '</span>' : ''}</div>
-                        </div>
-                        <div class="amt out">${money(x.total_cents)}</div>
-                      </div>`
-                    )
-                    .join('')}
-                </div>
-              </div>`;
-            })
-            .join('')
-        : `<div class="card"><div class="empty"><div class="big">−</div>还没有支出记录${isWriter() ? '<br>点上方按钮记第一笔' : ''}</div></div>`
-    }
+    <div class="card">
+      <input class="input" id="exp-q" placeholder="搜物品 / 采购人 / 备注" value="${esc((S.q && S.q.exp) || '')}">
+      <div class="chips">
+        ${['全部', ...CATS, ...cats]
+          .filter((c, i, a) => a.indexOf(c) === i)
+          .map((c) => `<button class="chip ${(S.cat || '全部') === c ? 'on' : ''}" data-cat="${esc(c)}">${esc(c)}</button>`)
+          .join('')}
+      </div>
+      <div class="muted" id="exp-filtertip" style="font-size:12.5px;margin-top:6px"></div>
+    </div>
+    <div id="exp-list"></div>
     <div style="height:10px"></div>`;
+
+  const qEl = $('#exp-q');
+  const listBox = $('#exp-list');
+  const tipEl = $('#exp-filtertip');
+
+  const renderList = () => {
+    const kw = ((S.q && S.q.exp) || '').trim();
+    const cat = S.cat || '全部';
+    const rows = items.filter((x) => {
+      if (cat !== '全部' && (x.category || '其他') !== cat) return false;
+      if (!kw) return true;
+      return [x.item_name, x.buyer, x.note, x.category, String(x.entry_date)].some((t) => (t || '').includes(kw));
+    });
+    const liveSum = rows.filter((x) => x.status === 'normal').reduce((s, x) => s + x.total_cents, 0);
+    tipEl.textContent =
+      (kw || cat !== '全部')
+        ? `筛选结果：${[kw ? `含「${kw}」` : '', cat !== '全部' ? cat : ''].filter(Boolean).join(' · ')} — ${rows.length} 笔 · ${money(liveSum)}`
+        : `全部 ${rows.length} 笔，可按分类点选查看花了多少`;
+    const gs = dayGroup(rows);
+    listBox.innerHTML = gs.length
+      ? gs
+          .map(([day, list]) => {
+            const sum = list.filter((r) => r.status === 'normal').reduce((s, x) => s + x.total_cents, 0);
+            return `<div class="card">
+              <div class="day-head"><span class="d">${esc(shortDate(day))}</span>
+                <span style="margin-left:auto">支出 <b style="color:var(--accent)">${money(sum)}</b> · ${list.length} 笔</span></div>
+              <div class="list">
+                ${list
+                  .map(
+                    (x, ri) => `<div class="row" data-exp="${x.id}" style="cursor:pointer">
+                      <span class="row-no">${ri + 1}</span>
+                      <div class="grow">
+                        <div class="t">${esc(x.item_name)} ${x.status === 'void' ? '<span class="tag void">已作废</span>' : ''}${x.status === 'pending' ? '<span class="tag pending">待家属审批</span>' : ''}${x.status === 'rejected' ? '<span class="tag rejected">未通过</span>' : ''}</div>
+                        <div class="s">${x.qty}${esc(x.unit || '')} × ${money(x.unit_price_cents)} · ${esc(x.category || '其他')}${
+                          x.buyer ? ' · ' + esc(x.buyer) : ''
+                        } ${x.file_count ? ' · <span title="发票">📎' + x.file_count + '</span>' : ''}</div>
+                      </div>
+                      <div class="amt out">${money(x.total_cents)}</div>
+                    </div>`
+                  )
+                  .join('')}
+              </div>
+            </div>`;
+          })
+          .join('')
+      : `<div class="card"><div class="empty"><div class="big">−</div>${kw || cat !== '全部' ? '没有符合条件的结果' : `还没有支出记录${isWriter() ? '<br>点上方按钮记第一笔' : ''}`}</div></div>`;
+    $$('[data-exp]', listBox).forEach((el) => {
+      el.onclick = () => openExpenseDetail(items.find((x) => x.id === el.dataset.exp));
+    });
+  };
+
+  qEl.oninput = () => {
+    S.q = S.q || {};
+    S.q.exp = qEl.value;
+    renderList();
+  };
+  $$('[data-cat]', content).forEach((b) => {
+    b.onclick = () => {
+      S.cat = b.dataset.cat;
+      $$('[data-cat]', content).forEach((x) => x.classList.toggle('on', x === b));
+      renderList();
+    };
+  });
+  renderList();
 
   const add = $('[data-add]');
   if (add) add.onclick = () => openExpenseForm(null, () => renderExpenses());
-  $$('[data-exp]').forEach((el) => {
-    el.onclick = () => openExpenseDetail(items.find((x) => x.id === el.dataset.exp));
-  });
 }
 
 async function openExpenseForm(exp, cb) {
@@ -392,49 +435,77 @@ async function renderGifts(silent) {
         : ''
     }
 
-    ${
-      groups.length
-        ? groups
-            .map(([day, rows]) => {
-              const sum = rows.filter((r) => r.status === 'normal').reduce((s, x) => s + x.total_cents, 0);
-              return `<div class="card">
-                <div class="day-head"><span class="d">${esc(shortDate(day))}</span>
-                  <span style="margin-left:auto">收礼 <b style="color:var(--green)">${money(sum)}</b> · ${rows.length} 笔</span></div>
-                <div class="list">
-                  ${rows
-                    .map((x, ri) => {
-                      const names = (x.members || []).map((m) => m.name).join('、');
-                      const title = x.type === 'group' ? x.group_name : names || '—';
-                      return `<div class="row" data-gift="${x.id}" style="cursor:pointer">
-                        <span class="row-no">${ri + 1}</span>
-                        <div class="grow">
-                          <div class="t">${esc(title)} ${x.status === 'void' ? '<span class="tag void">已作废</span>' : ''}</div>
-                          <div class="s">${[
-                            x.type === 'group' ? `团体 ${x.members.length} 人` : payLabel(x.pay_method),
-                            x.wreath_flag ? `花圈 ${x.wreath_count || 1} 个` : '',
-                            x.wreath_cents ? `<span class="hl-wreath">礼炮花圈 ${money(x.wreath_cents)} 不计现金</span>` : '',
-                            x.packet_count ? `回礼红包 ${x.packet_count} 个` : '',
-                          ].filter(Boolean).map((t) => `<span style="white-space:nowrap">${t}</span>`).join('，')}</div>
-                        </div>
-                        <div class="amt in">${money(x.total_cents)}</div>
-                      </div>`;
-                    })
-                    .join('')}
-                </div>
-              </div>`;
-            })
-            .join('')
-        : `<div class="card"><div class="empty"><div class="big">＋</div>还没有随礼记录${isWriter() ? '<br>点上方按钮记第一笔' : ''}</div></div>`
-    }
+    <div class="card">
+      <input class="input" id="gift-q" placeholder="搜姓名 / 单位团体 / 成员 / 备注" value="${esc((S.q && S.q.gift) || '')}">
+      <div class="muted" id="gift-filtertip" style="font-size:12.5px;margin-top:6px"></div>
+    </div>
+    <div id="gift-list"></div>
     <div style="height:10px"></div>`;
+
+  const qEl = $('#gift-q');
+  const listBox = $('#gift-list');
+  const tipEl = $('#gift-filtertip');
+
+  const renderList = () => {
+    const kw = ((S.q && S.q.gift) || '').trim();
+    const rows = shown.filter((x) => {
+      if (!kw) return true;
+      const names = (x.members || []).map((m) => m.name).join('、');
+      return [x.group_name, names, x.note, x.entry_date, payLabel(x.pay_method)].some((t) => (t || '').includes(kw));
+    });
+    const sum = rows.filter((x) => x.status === 'normal').reduce((s, x) => s + x.total_cents, 0);
+    tipEl.textContent = kw
+      ? `搜到 ${rows.length} 笔，合计 ${money(sum)}`
+      : `全部 ${rows.length} 笔${wreathOnly ? '（只看送花圈）' : ''}，共 ${money(sum)}`;
+    const gs = dayGroup(rows);
+    listBox.innerHTML = gs.length
+      ? gs
+          .map(([day, list]) => {
+            const s2 = list.filter((r) => r.status === 'normal').reduce((s, x) => s + x.total_cents, 0);
+            return `<div class="card">
+              <div class="day-head"><span class="d">${esc(shortDate(day))}</span>
+                <span style="margin-left:auto">收礼 <b style="color:var(--green)">${money(s2)}</b> · ${list.length} 笔</span></div>
+              <div class="list">
+                ${list
+                  .map((x, ri) => {
+                    const names = (x.members || []).map((m) => m.name).join('、');
+                    const title = x.type === 'group' ? x.group_name : names || '—';
+                    return `<div class="row" data-gift="${x.id}" style="cursor:pointer">
+                      <span class="row-no">${ri + 1}</span>
+                      <div class="grow">
+                        <div class="t">${esc(title)} ${x.status === 'void' ? '<span class="tag void">已作废</span>' : ''}</div>
+                        <div class="s">${[
+                          x.type === 'group' ? `团体 ${x.members.length} 人` : payLabel(x.pay_method),
+                          x.wreath_flag ? `花圈 ${x.wreath_count || 1} 个` : '',
+                          x.wreath_cents ? `<span class="hl-wreath">礼炮花圈 ${money(x.wreath_cents)} 不计现金</span>` : '',
+                          x.packet_count ? `回礼红包 ${x.packet_count} 个` : '',
+                        ].filter(Boolean).map((t) => `<span style="white-space:nowrap">${t}</span>`).join('，')}</div>
+                      </div>
+                      <div class="amt in">${money(x.total_cents)}</div>
+                    </div>`;
+                  })
+                  .join('')}
+              </div>
+            </div>`;
+          })
+          .join('')
+      : `<div class="card"><div class="empty"><div class="big">＋</div>${kw ? '没有搜到记录' : `还没有随礼记录${isWriter() ? '<br>点上方按钮记第一笔' : ''}`}</div></div>`;
+    $$('[data-gift]', listBox).forEach((el) => {
+      el.onclick = () => openGiftDetail(items.find((x) => x.id === el.dataset.gift));
+    });
+  };
+
+  qEl.oninput = () => {
+    S.q = S.q || {};
+    S.q.gift = qEl.value;
+    renderList();
+  };
+  renderList();
 
   const add = $('[data-add]');
   if (add) add.onclick = () => openGiftForm(null, () => renderGifts());
   const wc = $('[data-wclear]');
   if (wc) wc.onclick = () => { S.giftWreathOnly = false; renderGifts(); };
-  $$('[data-gift]').forEach((el) => {
-    el.onclick = () => openGiftDetail(items.find((x) => x.id === el.dataset.gift));
-  });
 }
 
 function cnNum(str) {

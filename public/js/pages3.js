@@ -122,19 +122,32 @@ async function exportExcel() {
   /* 香烟台账 */
   if ((d.cigarettes || []).length) {
     const used = {};
-    (d.cigarette_logs || []).forEach((l) => (used[l.cig_id] = (used[l.cig_id] || 0) + (l.qty || 0)));
-    const cAoa = [['品牌', '单位', '入库数量', '已领用', '剩余', '入库日期', '备注']];
+    const waiting = {};
+    (d.cigarette_logs || []).forEach((l) => {
+      if (l.status === 'rejected') return;
+      if (l.status === 'pending') return void (waiting[l.cig_id] = (waiting[l.cig_id] || 0) + (l.qty || 0));
+      used[l.cig_id] = (used[l.cig_id] || 0) + (l.qty || 0);
+    });
+    const cAoa = [['品牌', '单位', '入库数量', '已领用', '待确认', '剩余', '入库日期', '备注']];
     d.cigarettes.forEach((x) => {
-      cAoa.push([x.name, x.unit || '包', x.qty, used[x.id] || 0, (x.qty || 0) - (used[x.id] || 0), x.entry_date || '', x.note || '']);
+      cAoa.push([
+        x.name, x.unit || '包', x.qty, used[x.id] || 0, waiting[x.id] || 0,
+        (x.qty || 0) - (used[x.id] || 0), x.entry_date || '', x.note || '',
+      ]);
     });
     const ws4 = XLSX.utils.aoa_to_sheet(cAoa);
-    ws4['!cols'] = [{ wch: 16 }, { wch: 8 }, { wch: 10 }, { wch: 10 }, { wch: 8 }, { wch: 12 }, { wch: 20 }];
+    ws4['!cols'] = [{ wch: 16 }, { wch: 8 }, { wch: 10 }, { wch: 10 }, { wch: 10 }, { wch: 8 }, { wch: 12 }, { wch: 20 }];
     XLSX.utils.book_append_sheet(wb, ws4, '香烟台账');
 
-    const lAoa = [['日期', '品牌', '领用人', '数量', '用途']];
-    (d.cigarette_logs || []).forEach((l) => lAoa.push([l.entry_date, l.cig_name, l.person || '', l.qty, l.purpose || '']));
+    const lAoa = [['日期', '品牌', '领用人', '数量', '用途', '状态']];
+    (d.cigarette_logs || []).forEach((l) =>
+      lAoa.push([
+        l.entry_date, l.cig_name, l.person || '', l.qty, l.purpose || '',
+        l.status === 'pending' ? '待家属确认' : l.status === 'rejected' ? '已驳回' : '已确认',
+      ])
+    );
     const ws5 = XLSX.utils.aoa_to_sheet(lAoa);
-    ws5['!cols'] = [{ wch: 12 }, { wch: 16 }, { wch: 10 }, { wch: 8 }, { wch: 20 }];
+    ws5['!cols'] = [{ wch: 12 }, { wch: 16 }, { wch: 10 }, { wch: 8 }, { wch: 20 }, { wch: 14 }];
     XLSX.utils.book_append_sheet(wb, ws5, '香烟领用');
   }
 

@@ -618,7 +618,7 @@ async function openGiftForm(g, cb) {
         <div class="inline-hint" id="g-vhint" style="display:none"></div>
       </div>
       <div class="field"><label>收款方式</label>
-        <select class="select" id="g-pay">${Object.entries(PAY).map(([k, v]) => `<option value="${k}" ${k === base.pay_method ? 'selected' : ''}>${v}</option>`).join('')}</select>
+        <select class="select" id="g-pay">${Object.entries(PAY).filter(([k]) => ['cash', 'wechat'].includes(k) || k === base.pay_method).map(([k, v]) => `<option value="${k}" ${k === base.pay_method ? 'selected' : ''}>${v}</option>`).join('')}</select>
       </div>
       <div class="field">
         <label>回礼红包</label>

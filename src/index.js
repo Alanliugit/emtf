@@ -118,7 +118,8 @@ async function caseStats(env, c) {
             COALESCE(SUM(CASE WHEN pay_method='cash' THEN total_cents ELSE 0 END),0) AS cash,
             COALESCE(SUM(CASE WHEN pay_method<>'cash' THEN total_cents ELSE 0 END),0) AS online,
             COALESCE(SUM(packet_count),0) AS packets,
-            COALESCE(SUM(wreath_flag),0) AS wreath_n
+            COALESCE(SUM(CASE WHEN wreath_flag=1 THEN wreath_count ELSE 0 END),0) AS wreath_n,
+            COUNT(CASE WHEN wreath_flag=1 THEN 1 END) AS wreath_people
      FROM gifts WHERE case_id = ? AND status = 'normal'`
   )
     .bind(caseId)
@@ -135,7 +136,7 @@ async function caseStats(env, c) {
     .first();
 
   const extra = await env.DB.prepare(
-    'SELECT COALESCE(SUM(count),0) AS n, COALESCE(SUM(amount_cents),0) AS money, COUNT(*) AS c FROM rp_distributions WHERE case_id = ?'
+    'SELECT COALESCE(SUM(qty),0) AS q, COALESCE(SUM(amount_cents),0) AS money, COUNT(*) AS c FROM rp_distributions WHERE case_id = ?'
   )
     .bind(caseId)
     .first();
@@ -178,9 +179,12 @@ async function caseStats(env, c) {
     online_balance: inc.online - exp.online,
     net_balance: inc.s - exp.s - (extra.money || 0),
     wreath_count: inc.wreath_n || 0,
-    packets_sent: (inc.packets || 0) + (extra.n || 0),
+    wreath_people: inc.wreath_people || 0,
+    // 回礼红包（随礼里勾选的那些）与单独发放是两套数据，分开算
+    packets_sent: inc.packets || 0,
     packets_from_gifts: inc.packets || 0,
-    packets_extra: extra.n || 0,
+    packets_extra: extra.q || 0,
+    packets_extra_money: extra.money || 0,
     packets_total: rpTotal,
     rp_total_cents: c.rp_total_cents || 0,
     rp_unit_cents: c.rp_unit_cents || 0,
@@ -646,15 +650,16 @@ async function route(request, env, url) {
     const total = mode === 'total' ? Math.max(0, Math.round(Number(b.total_cents) || 0)) : sumMembers;
     const wreath = Math.max(0, Math.round(Number(b.wreath_cents) || 0));
     const wreathFlag = b.wreath_flag ? 1 : 0;
+    const wreathCount = wreathFlag ? Math.max(1, Math.min(999, Number(b.wreath_count) || 1)) : 0;
     if (total <= 0 && wreath <= 0) return bad('请填写礼金金额');
 
     const giftId = crypto.randomUUID();
     const packets = Math.max(0, Math.min(999, Number(b.packet_count) || 0));
     const stmts = [
       env.DB.prepare(
-        `INSERT INTO gifts (id,case_id,entry_date,type,group_name,pay_method,packet_count,note,total_cents,wreath_cents,wreath_flag,amount_mode,status,created_by,created_at)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,'normal',?,?)`
-      ).bind(giftId, c.id, day, type, groupName, String(b.pay_method || 'cash'), packets, String(b.note || '').slice(0, 300), total, wreath, wreathFlag, mode, user.id, nowIso()),
+        `INSERT INTO gifts (id,case_id,entry_date,type,group_name,pay_method,packet_count,note,total_cents,wreath_cents,wreath_flag,wreath_count,amount_mode,status,created_by,created_at)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,'normal',?,?)`
+      ).bind(giftId, c.id, day, type, groupName, String(b.pay_method || 'cash'), packets, String(b.note || '').slice(0, 300), total, wreath, wreathFlag, wreathCount, mode, user.id, nowIso()),
       ...members.map((x) =>
         env.DB.prepare('INSERT INTO gift_members (id,case_id,gift_id,name,amount_cents) VALUES (?,?,?,?,?)')
           .bind(crypto.randomUUID(), c.id, giftId, x.name || '（未署名）', x.amount)
@@ -682,13 +687,14 @@ async function route(request, env, url) {
     const total = mode === 'total' ? Math.max(0, Math.round(Number(b.total_cents ?? g.total_cents) || 0)) : sumMembers;
     const wreath = Math.max(0, Math.round(Number(b.wreath_cents ?? g.wreath_cents) || 0));
     const wreathFlag = (b.wreath_flag ?? g.wreath_flag) ? 1 : 0;
+    const wreathCount = wreathFlag ? Math.max(1, Math.min(999, Number(b.wreath_count ?? g.wreath_count) || 1)) : 0;
     if (total <= 0 && wreath <= 0) return bad('请填写礼金金额');
     const day = String(b.entry_date || g.entry_date);
     await assertDayWritable(env, c.id, day);
     const stmts = [
       env.DB.prepare(
-        `UPDATE gifts SET entry_date=?, type=?, group_name=?, pay_method=?, packet_count=?, note=?, total_cents=?, wreath_cents=?, wreath_flag=?, amount_mode=? WHERE id=? AND case_id=?`
-      ).bind(day, b.type === 'group' ? 'group' : 'individual', String(b.group_name || ''), String(b.pay_method ?? g.pay_method), Math.max(0, Number(b.packet_count) || 0), String(b.note ?? g.note), total, wreath, wreathFlag, mode, id, c.id),
+        `UPDATE gifts SET entry_date=?, type=?, group_name=?, pay_method=?, packet_count=?, note=?, total_cents=?, wreath_cents=?, wreath_flag=?, wreath_count=?, amount_mode=? WHERE id=? AND case_id=?`
+      ).bind(day, b.type === 'group' ? 'group' : 'individual', String(b.group_name || ''), String(b.pay_method ?? g.pay_method), Math.max(0, Number(b.packet_count) || 0), String(b.note ?? g.note), total, wreath, wreathFlag, wreathCount, mode, id, c.id),
       env.DB.prepare('DELETE FROM gift_members WHERE gift_id = ?').bind(id),
       ...members.map((x) =>
         env.DB.prepare('INSERT INTO gift_members (id,case_id,gift_id,name,amount_cents) VALUES (?,?,?,?,?)')
@@ -749,17 +755,20 @@ async function route(request, env, url) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return bad('请选择日期');
     await assertDayWritable(env, c.id, day);
     const name = String(b.name || '').trim().slice(0, 20);
-    const amount = Math.max(0, Math.round(Number(b.amount_cents) || 0));
+    const qty = Math.max(1, Math.min(9999, Number(b.qty) || 1));
+    // 前端传的金额是「每个红包的金额」，总数 = 单价 × 个数
+    const unitAmt = Math.max(0, Math.round(Number(b.unit_cents ?? b.amount_cents) || 0));
+    const amount = unitAmt * qty;
     const purpose = String(b.purpose || b.note || '').trim().slice(0, 100);
     const unit = c.rp_unit_cents || 0;
-    let count = Math.max(0, Math.min(9999, Number(b.count) || 0));
-    if (!count && amount && unit) count = Math.round(amount / unit);
+    let count = Math.max(0, Math.min(99999, Number(b.count) || 0));
+    if (!count && unitAmt && unit) count = Math.round(amount / unit);
     if (!name && !amount) return bad('请填写姓名或金额');
     await env.DB.prepare(
-      `INSERT INTO rp_distributions (id,case_id,entry_date,name,amount_cents,purpose,count,note,created_by,created_at)
-       VALUES (?,?,?,?,?,?,?,?,?,?)`
-    ).bind(crypto.randomUUID(), c.id, day, name, amount, purpose, count, purpose, user.id, nowIso()).run();
-    await audit(env, c.id, user.id, 'rp.distribute', `${name} ${amount}`);
+      `INSERT INTO rp_distributions (id,case_id,entry_date,name,amount_cents,purpose,qty,count,note,created_by,created_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?)`
+    ).bind(crypto.randomUUID(), c.id, day, name, amount, purpose, qty, count, purpose, user.id, nowIso()).run();
+    await audit(env, c.id, user.id, 'rp.distribute', `${name} ${qty}个 ${amount}`);
     return ok();
   }
 
@@ -1050,7 +1059,7 @@ async function route(request, env, url) {
       .bind(c.id).all();
     const stats = await caseStats(env, c);
     const { results: dists } = await env.DB.prepare(
-      'SELECT entry_date, name, amount_cents, purpose, count, note FROM rp_distributions WHERE case_id = ? ORDER BY entry_date ASC'
+      'SELECT entry_date, name, amount_cents, purpose, qty, count, note FROM rp_distributions WHERE case_id = ? ORDER BY entry_date ASC'
     ).bind(c.id).all();
     const { results: cigs } = await env.DB.prepare('SELECT * FROM cigarettes WHERE case_id = ? ORDER BY created_at ASC').bind(c.id).all();
     const { results: cigLogs } = await env.DB.prepare(

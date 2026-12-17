@@ -86,6 +86,28 @@ async function loadCase(env, caseId) {
   return env.DB.prepare('SELECT * FROM cases WHERE id = ?').bind(caseId).first();
 }
 
+/**
+ * 香烟领取审批需要的两列，缺了就自动补上（老库不用手动跑 SQL 也不会报错）。
+ * 只查一次表结构，之后走内存标记。
+ */
+let cigSchemaReady = false;
+async function ensureCigSchema(env) {
+  if (cigSchemaReady) return;
+  try {
+    const { results: caseCols } = await env.DB.prepare("SELECT name FROM pragma_table_info('cases')").all();
+    if (!caseCols.some((r) => r.name === 'cig_approval')) {
+      await env.DB.prepare('ALTER TABLE cases ADD COLUMN cig_approval INTEGER NOT NULL DEFAULT 1').run();
+    }
+    const { results: logCols } = await env.DB.prepare("SELECT name FROM pragma_table_info('cigarette_logs')").all();
+    if (!logCols.some((r) => r.name === 'status')) {
+      await env.DB.prepare("ALTER TABLE cigarette_logs ADD COLUMN status TEXT NOT NULL DEFAULT 'approved'").run();
+    }
+    cigSchemaReady = true;
+  } catch (e) {
+    // 并发或权限问题：下次请求还会再试，不影响已支持的逻辑
+  }
+}
+
 /** 该日是否已被家属确认（锁定） */
 async function dayLocked(env, caseId, day) {
   const r = await env.DB.prepare(
@@ -321,6 +343,7 @@ async function route(request, env, url) {
   }
 
   if (p === '/api/me' && m === 'GET') {
+    await ensureCigSchema(env);
     if (user.role === 'admin') return ok({ user: { role: 'admin', username: user.username } });
     const c = await loadCase(env, user.case_id);
     if (!c) return bad('案件不存在', 404);
@@ -438,6 +461,7 @@ async function route(request, env, url) {
   const isFamily = user.role === 'family';
 
   if (p === '/api/overview' && m === 'GET') {
+    await ensureCigSchema(env);
     const stats = await caseStats(env, c);
     const today = todayIso();
     // 今日明细（全部），用于总览「今日支出 / 今日随礼」
@@ -802,6 +826,7 @@ async function route(request, env, url) {
 
   /* ---- 香烟台账 ---- */
   if (p === '/api/cigs' && m === 'GET') {
+    await ensureCigSchema(env);
     const { results: cigs } = await env.DB.prepare(
       'SELECT * FROM cigarettes WHERE case_id = ? ORDER BY created_at ASC'
     ).bind(c.id).all();
@@ -856,6 +881,7 @@ async function route(request, env, url) {
   }
 
   if (p.match(/^\/api\/cigs\/[^/]+\/logs$/) && m === 'POST') {
+    await ensureCigSchema(env);
     if (!isWriter) return bad('家属账号为只读，不能记账', 403);
     const cigId = p.split('/')[3];
     const g = await env.DB.prepare('SELECT * FROM cigarettes WHERE id = ? AND case_id = ?').bind(cigId, c.id).first();
@@ -1035,6 +1061,7 @@ async function route(request, env, url) {
 
   if (p.match(/^\/api\/approvals\/[^/]+\/decide$/) && m === 'POST') {
     if (!isFamily) return bad('只有家属账号可以审批', 403);
+    await ensureCigSchema(env);
     const id = p.split('/')[3];
     const b = await body();
     const a = await env.DB.prepare('SELECT * FROM approvals WHERE id=? AND case_id=?').bind(id, c.id).first();
@@ -1174,6 +1201,7 @@ async function route(request, env, url) {
 
   if (p === '/api/case/meta' && m === 'PUT') {
     if (!isWriter) return bad('家属账号为只读', 403);
+    await ensureCigSchema(env);
     const b = await body();
     const cigAppr = b.cig_approval === undefined ? null : b.cig_approval ? 1 : 0;
     if (cigAppr === null) {

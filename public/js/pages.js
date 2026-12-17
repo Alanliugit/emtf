@@ -19,7 +19,7 @@ function dayGroup(rows, key = 'entry_date') {
 
 /* ================= 支出 ================= */
 async function renderExpenses(silent) {
-  if (!silent) await viewShell('支出');
+  if (!silent) await viewShell('支出 / 采购');
   const content = $('#content');
   if (!content) return;
   let d;
@@ -39,7 +39,7 @@ async function renderExpenses(silent) {
       <div style="flex:1;min-width:140px">
         <div class="muted">支出合计</div>
         <div style="font-size:24px;font-weight:650;color:var(--accent);font-variant-numeric:tabular-nums">${money(total)}</div>
-        <div class="muted" style="margin-top:2px">${live.length} 笔 · 现金 ${money(cash)} · 线上 ${money(total - cash)}</div>
+        <div class="muted" style="margin-top:2px">${live.length} 笔 · 现金 ${money(cash)} · 微信等 ${money(total - cash)}</div>
       </div>
       ${isWriter() ? `<button class="btn btn-primary" data-add>＋ 记一笔支出</button>` : ''}
     </div>
@@ -58,7 +58,7 @@ async function renderExpenses(silent) {
                       (x) => `<div class="row" data-exp="${x.id}" style="cursor:pointer">
                         <div class="grow">
                           <div class="t">${esc(x.item_name)} ${x.status === 'void' ? '<span class="tag void">已作废</span>' : ''}${x.status === 'pending' ? '<span class="tag pending">待家属审批</span>' : ''}${x.status === 'rejected' ? '<span class="tag rejected">未通过</span>' : ''}</div>
-                          <div class="s">${esc(x.category || '其他')} · ${x.qty}${esc(x.unit || '')} × ${money(x.unit_price_cents)}${
+                          <div class="s">${x.qty}${esc(x.unit || '')} × ${money(x.unit_price_cents)} · ${esc(x.category || '其他')}${
                             x.buyer ? ' · ' + esc(x.buyer) : ''
                           } ${x.file_count ? ' · <span title="发票">📎' + x.file_count + '</span>' : ''}</div>
                         </div>
@@ -344,7 +344,7 @@ async function openExpenseDetail(x) {
 
 /* ================= 收入（随礼） ================= */
 async function renderGifts(silent) {
-  if (!silent) await viewShell('收入 · 随礼');
+  if (!silent) await viewShell('收入 / 礼金');
   const content = $('#content');
   if (!content) return;
   let d;
@@ -357,21 +357,36 @@ async function renderGifts(silent) {
   const live = items.filter((x) => x.status === 'normal');
   const total = live.reduce((s, x) => s + x.total_cents, 0);
   const wreath = live.reduce((s, x) => s + (x.wreath_cents || 0), 0);
-  const wreathN = live.reduce((s, x) => s + (x.wreath_flag ? 1 : 0), 0);
+  const wreathN = live.reduce((s, x) => s + (x.wreath_flag ? (x.wreath_count || 1) : 0), 0);
   const cash = live.filter((x) => x.pay_method === 'cash').reduce((s, x) => s + x.total_cents, 0);
   const packets = live.reduce((s, x) => s + (x.packet_count || 0), 0);
   const personCount = live.reduce((s, x) => s + (x.members || []).length, 0);
-  const groups = dayGroup(items);
+  const wreathOnly = !!S.giftWreathOnly;                      // 从总览「花圈」卡点进来时只看送花圈的
+  const shown = wreathOnly ? items.filter((x) => x.wreath_flag) : items;
+  const wreathList = live.filter((x) => x.wreath_flag);
+  const groups = dayGroup(shown);
 
   content.innerHTML = `
     <div class="card" style="display:flex;align-items:center;gap:14px;flex-wrap:wrap">
       <div style="flex:1;min-width:140px">
         <div class="muted">礼金合计</div>
         <div style="font-size:24px;font-weight:650;color:var(--green);font-variant-numeric:tabular-nums">${money(total)}</div>
-        <div class="muted" style="margin-top:2px">${live.length} 笔 · ${personCount} 人 · 现金 ${money(cash)} · 回礼 ${packets} 个${wreathN ? ' · 花圈 ' + wreathN + ' 个' : ''}${wreath ? ' · 礼炮花圈 ' + money(wreath) : ''}</div>
+        <div class="muted" style="margin-top:2px">${live.length} 笔 · ${personCount} 人 · 现金 ${money(cash)} · 微信 ${money(total - cash)}${wreathN ? ' · 花圈 ' + wreathN + ' 个' : ''}${wreath ? ' · 礼炮花圈 ' + money(wreath) + '（不计现金）' : ''}</div>
       </div>
       ${isWriter() ? `<button class="btn btn-green" data-add>＋ 记一笔礼金</button>` : ''}
     </div>
+
+    ${
+      wreathOnly
+        ? `<div class="card" style="display:flex;align-items:center;gap:10px;background:var(--surface-2)">
+            <div style="flex:1">
+              <div class="t" style="font-weight:600">只看送花圈的 · ${wreathList.length} 人 / ${wreathN} 个</div>
+              <div class="s muted">${wreathList.map((x) => esc(x.type === 'group' ? x.group_name : (x.members || []).map((m) => m.name).join('、')) + ' ' + (x.wreath_count || 1) + '个').join('，') || '还没有人登记花圈'}</div>
+            </div>
+            <button class="btn btn-sm" data-wclear>看全部</button>
+          </div>`
+        : ''
+    }
 
     ${
       groups.length
@@ -388,8 +403,13 @@ async function renderGifts(silent) {
                       const title = x.type === 'group' ? x.group_name : names || '—';
                       return `<div class="row" data-gift="${x.id}" style="cursor:pointer">
                         <div class="grow">
-                          <div class="t">${esc(title)} ${x.type === 'group' ? `<span class="tag">团体 ${x.members.length}人</span>` : ''} ${x.wreath_flag ? '<span class="tag">花圈</span>' : ''} ${x.wreath_cents ? `<span class="tag">礼炮花圈 ${money(x.wreath_cents)}</span>` : ''} ${x.packet_count ? `<span class="tag">回礼 ${x.packet_count} 个</span>` : ''} ${x.status === 'void' ? '<span class="tag void">已作废</span>' : ''}</div>
-                          <div class="s">${x.type === 'group' ? `团体 ${x.members.length} 人${x.amount_mode === 'total' ? ' · 共金额' : ' · 单金额'}` : payLabel(x.pay_method)}</div>
+                          <div class="t">${esc(title)} ${x.status === 'void' ? '<span class="tag void">已作废</span>' : ''}</div>
+                          <div class="s">${[
+                            x.type === 'group' ? `团体 ${x.members.length} 人` : payLabel(x.pay_method),
+                            x.wreath_flag ? `花圈 ${x.wreath_count || 1} 个` : '',
+                            x.wreath_cents ? `<span class="hl-wreath">礼炮花圈 ${money(x.wreath_cents)} 不计现金</span>` : '',
+                            x.packet_count ? `回礼红包 ${x.packet_count} 个` : '',
+                          ].filter(Boolean).map((t) => `<span style="white-space:nowrap">${t}</span>`).join('，')}</div>
                         </div>
                         <div class="amt in">${money(x.total_cents)}</div>
                       </div>`;
@@ -405,6 +425,8 @@ async function renderGifts(silent) {
 
   const add = $('[data-add]');
   if (add) add.onclick = () => openGiftForm(null, () => renderGifts());
+  const wc = $('[data-wclear]');
+  if (wc) wc.onclick = () => { S.giftWreathOnly = false; renderGifts(); };
   $$('[data-gift]').forEach((el) => {
     el.onclick = () => openGiftDetail(items.find((x) => x.id === el.dataset.gift));
   });
@@ -474,7 +496,7 @@ function startVoice(onResult, onError) {
 
 async function openGiftForm(g, cb) {
   const isEdit = !!g;
-  const base = g || { entry_date: todayStr(), type: 'individual', group_name: '', pay_method: 'cash', packet_count: 0, note: '', wreath_cents: 0, wreath_flag: 0, amount_mode: 'each', total_cents: 0, members: [{ name: '', amount_cents: 0 }] };
+  const base = g || { entry_date: todayStr(), type: 'individual', group_name: '', pay_method: 'cash', packet_count: 0, note: '', wreath_cents: 0, wreath_flag: 0, wreath_count: 1, amount_mode: 'each', total_cents: 0, members: [{ name: '', amount_cents: 0 }] };
   const quick = [100, 200, 300, 500, 1000];
   const initMode = base.amount_mode === 'total' ? 'total' : 'each';
 
@@ -534,8 +556,15 @@ async function openGiftForm(g, cb) {
       <div class="field">
         <label>花圈 / 礼炮</label>
         <label class="chk"><input type="checkbox" id="g-wflag" ${base.wreath_flag ? 'checked' : ''}> 送了花圈</label>
-        <div style="margin-top:8px">
-          <input class="input" id="g-wreath" type="number" inputmode="decimal" placeholder="礼炮花圈折价（元），没有可留空，如 200" value="${base.wreath_cents ? base.wreath_cents / 100 : ''}">
+        <div id="g-wbox" style="display:${base.wreath_flag ? 'block' : 'none'};margin-top:8px">
+          <div style="display:flex;gap:8px;align-items:center">
+            <span class="muted" style="white-space:nowrap">个数</span>
+            <button class="btn btn-sm" id="g-wminus" type="button" style="min-width:44px">−</button>
+            <input class="input" id="g-wcount" type="number" inputmode="numeric" min="1" value="${base.wreath_count || 1}" style="text-align:center;max-width:88px">
+            <button class="btn btn-sm" id="g-wplus" type="button" style="min-width:44px">＋</button>
+            <span class="muted">个</span>
+          </div>
+          <input class="input" id="g-wreath" type="number" inputmode="decimal" placeholder="礼炮花圈折价（元），没有可留空，如 200" value="${base.wreath_cents ? base.wreath_cents / 100 : ''}" style="margin-top:8px">
           <div class="inline-hint">礼炮花圈只登记，<b>不计入礼金合计</b>，也不计入收支结余</div>
         </div>
       </div>
@@ -566,6 +595,17 @@ async function openGiftForm(g, cb) {
       const packetBox = el.querySelector('#g-packetbox');
       const packetEl = el.querySelector('#g-packet');
       const wflagEl = el.querySelector('#g-wflag');
+      const wbox = el.querySelector('#g-wbox');
+      const wcountEl = el.querySelector('#g-wcount');
+      if (wflagEl)
+        wflagEl.onchange = () => {
+          if (wbox) wbox.style.display = wflagEl.checked ? 'block' : 'none';
+          if (wflagEl.checked && wcountEl && !Number(wcountEl.value)) wcountEl.value = 1;
+        };
+      const wm = el.querySelector('#g-wminus');
+      const wp = el.querySelector('#g-wplus');
+      if (wm) wm.onclick = () => { wcountEl.value = Math.max(1, (Number(wcountEl.value) || 1) - 1); };
+      if (wp) wp.onclick = () => { wcountEl.value = Math.min(999, (Number(wcountEl.value) || 1) + 1); };
 
       const modeNow = () => (typeEl.value === 'group' ? modeEl.value : 'each');
       const totalNum = () => (modeNow() === 'total' ? Number(totalEl.value) || 0 : members.reduce((s, m) => s + (Number(m.amount) || 0), 0));
@@ -616,6 +656,8 @@ async function openGiftForm(g, cb) {
       totalEl.oninput = refresh;
       wEl.oninput = refresh;
       wflagEl.onchange = () => {
+        if (wbox) wbox.style.display = wflagEl.checked ? 'block' : 'none';
+        if (wflagEl.checked && wcountEl && !Number(wcountEl.value)) wcountEl.value = 1;
         if (wflagEl.checked && !wEl.value) wEl.focus();
         refresh();
       };
@@ -678,6 +720,7 @@ async function openGiftForm(g, cb) {
           total_cents: Math.round(totalNum() * 100),
           wreath_cents: Math.round(wreathNum() * 100),
           wreath_flag: wflagEl.checked ? 1 : 0,
+          wreath_count: wflagEl.checked ? Math.max(1, Number(el.querySelector('#g-wcount').value) || 1) : 0,
           members: members
             .filter((m) => m.name.trim() || Number(m.amount))
             .map((m) => ({ name: m.name.trim(), amount_cents: mode === 'total' ? 0 : Math.round((Number(m.amount) || 0) * 100) })),
@@ -714,7 +757,7 @@ async function openGiftDetail(x) {
         <tr><th style="width:80px">姓名</th><th>金额</th></tr>
         ${ms.map((m) => `<tr><td>${esc(m.name)}</td><td class="num">${m.amount_cents ? money(m.amount_cents) : '—'}</td></tr>`).join('')}
         <tr><th>礼金合计</th><td class="num"><b>${money(x.total_cents)}</b></td></tr>
-        ${x.wreath_cents || x.wreath_flag ? `<tr><th>花圈 / 礼炮</th><td class="num">${x.wreath_flag ? '送了花圈' : ''}${x.wreath_cents ? ' ' + money(x.wreath_cents) : ''}<span class="muted">（不计入礼金）</span></td></tr>` : ''}
+        ${x.wreath_cents || x.wreath_flag ? `<tr><th>花圈 / 礼炮</th><td class="num">${x.wreath_flag ? `花圈 ${x.wreath_count || 1} 个` : ''} ${x.wreath_cents ? `<span class="hl-wreath">礼炮花圈 ${money(x.wreath_cents)} 不计现金</span>` : ''}</td></tr>` : ''}
       </table>
       <div class="inline-hint">回礼红包：${x.packet_count || '未回'}${x.packet_count ? ' 个' : ''}${x.note ? ' · 备注：' + esc(x.note) : ''}</div>
     `,

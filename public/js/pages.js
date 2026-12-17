@@ -255,7 +255,8 @@ async function renderGifts(silent) {
   const items = d.items || [];
   const live = items.filter((x) => x.status === 'normal');
   const total = live.reduce((s, x) => s + x.total_cents, 0);
-  const cash = live.filter((x) => x.pay_method === 'cash').reduce((s, x) => s + x.total_cents, 0);
+  const wreath = live.reduce((s, x) => s + (x.wreath_cents || 0), 0);
+  const cash = live.filter((x) => x.pay_method === 'cash').reduce((s, x) => s + x.total_cents - (x.wreath_cents || 0), 0);
   const packets = live.reduce((s, x) => s + (x.packet_count || 0), 0);
   const personCount = live.reduce((s, x) => s + (x.members || []).length, 0);
   const groups = dayGroup(items);
@@ -265,7 +266,7 @@ async function renderGifts(silent) {
       <div style="flex:1;min-width:140px">
         <div class="muted">礼金合计</div>
         <div style="font-size:24px;font-weight:650;color:var(--green);font-variant-numeric:tabular-nums">${money(total)}</div>
-        <div class="muted" style="margin-top:2px">${live.length} 笔 · ${personCount} 人 · 现金 ${money(cash)} · 回礼 ${packets} 个</div>
+        <div class="muted" style="margin-top:2px">${live.length} 笔 · ${personCount} 人 · 现金 ${money(cash)}${wreath ? ' · 炮火花圈 ' + money(wreath) : ''} · 回礼 ${packets} 个</div>
       </div>
       ${isWriter() ? `<button class="btn btn-green" data-add>＋ 记一笔礼金</button>` : ''}
     </div>
@@ -285,8 +286,8 @@ async function renderGifts(silent) {
                       const title = x.type === 'group' ? x.group_name : names || '—';
                       return `<div class="row" data-gift="${x.id}" style="cursor:pointer">
                         <div class="grow">
-                          <div class="t">${esc(title)} ${x.type === 'group' ? `<span class="tag">团体 ${x.members.length}人</span>` : ''} ${x.status === 'void' ? '<span class="tag void">已作废</span>' : ''}</div>
-                          <div class="s">${x.type === 'group' ? `团体 ${x.members.length} 人` : payLabel(x.pay_method)} ${x.packet_count ? '· 回礼 ' + x.packet_count + ' 个' : ''}</div>
+                          <div class="t">${esc(title)} ${x.type === 'group' ? `<span class="tag">团体 ${x.members.length}人</span>` : ''} ${x.wreath_cents ? `<span class="tag">炮火花圈 ${money(x.wreath_cents)}</span>` : ''} ${x.status === 'void' ? '<span class="tag void">已作废</span>' : ''}</div>
+                          <div class="s">${x.type === 'group' ? `团体 ${x.members.length} 人${x.amount_mode === 'total' ? ' · 共金额' : ' · 单金额'}` : payLabel(x.pay_method)} ${x.packet_count ? '· 回礼 ' + x.packet_count + ' 个' : ''}</div>
                         </div>
                         <div class="amt in">${money(x.total_cents)}</div>
                       </div>`;
@@ -309,8 +310,9 @@ async function renderGifts(silent) {
 
 async function openGiftForm(g, cb) {
   const isEdit = !!g;
-  const base = g || { entry_date: todayStr(), type: 'individual', group_name: '', pay_method: 'cash', packet_count: 1, note: '', members: [{ name: '', amount_cents: 0 }] };
+  const base = g || { entry_date: todayStr(), type: 'individual', group_name: '', pay_method: 'cash', packet_count: 1, note: '', wreath_cents: 0, amount_mode: 'each', total_cents: 0, members: [{ name: '', amount_cents: 0 }] };
   const quick = [100, 200, 300, 500, 1000];
+  const initMode = base.amount_mode === 'total' ? 'total' : 'each';
 
   sheet({
     title: isEdit ? '修改随礼' : '记一笔礼金',
@@ -328,9 +330,21 @@ async function openGiftForm(g, cb) {
       <div class="field" id="g-gwrap" style="display:${base.type === 'group' ? 'block' : 'none'}">
         <label>单位 / 团体名称</label><input class="input" id="g-group" placeholder="如 城东村委会" value="${esc(base.group_name || '')}">
       </div>
+      <div class="field" id="g-modewrap" style="display:${base.type === 'group' ? 'block' : 'none'}">
+        <label>金额怎么记</label>
+        <select class="select" id="g-mode">
+          <option value="each" ${initMode === 'each' ? 'selected' : ''}>单金额 · 每人后面分别填</option>
+          <option value="total" ${initMode === 'total' ? 'selected' : ''}>共金额 · 整包只填一个总数</option>
+        </select>
+        <div class="inline-hint">共金额：姓名只登记人，钱数在下面填一次；单金额：每个名字后面各填各的</div>
+      </div>
       <div class="field"><label>随礼人<span id="g-mhint" class="muted"></span></label>
         <div id="g-members"></div>
         <button class="btn btn-sm" id="g-addm" style="margin-top:8px;display:none">＋ 添加一位</button>
+      </div>
+      <div class="field" id="g-totalbox" style="display:none">
+        <label>礼金总额（整包）</label>
+        <input class="input" id="g-total" type="number" inputmode="decimal" placeholder="如 1000" value="${base.total_cents ? base.total_cents / 100 : ''}">
       </div>
       <div class="field"><label>快捷金额</label><div class="quick" id="g-quick">${quick.map((v) => `<button data-q="${v}">${v}</button>`).join('')}</div></div>
       <div class="grid2">
@@ -345,11 +359,19 @@ async function openGiftForm(g, cb) {
           </div>
         </div>
       </div>
+      <div class="field"><label>其中炮火花圈（折价）</label>
+        <input class="input" id="g-wreath" type="number" inputmode="decimal" placeholder="没有就留空，如 200" value="${base.wreath_cents ? base.wreath_cents / 100 : ''}">
+        <div class="inline-hint">炮火、花圈这类实物折成钱，算在礼金里；这部分不计入现金实收</div>
+      </div>
       <div class="field"><label>备注</label><textarea class="input" id="g-note" placeholder="选填">${esc(base.note || '')}</textarea></div>
       <div class="card" style="box-shadow:none;background:var(--surface-2);padding:12px 14px">
         <div style="display:flex;justify-content:space-between;align-items:center">
           <span class="muted">礼金合计</span>
           <b style="font-size:20px;color:var(--green)" id="g-sum">¥0</b>
+        </div>
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px;font-size:13px">
+          <span class="muted" id="g-wlabel">其中炮火花圈 ¥0</span>
+          <span class="muted" id="g-netlabel">现金实收 ¥0</span>
         </div>
       </div>
     `,
@@ -359,37 +381,60 @@ async function openGiftForm(g, cb) {
       if (!members.length) members = [{ name: '', amount: 0 }];
       if (base.type === 'group' && members.length === 1) members.push({ name: '', amount: 0 });
 
+      const typeEl = el.querySelector('#g-type');
+      const modeEl = el.querySelector('#g-mode');
+      const totalEl = el.querySelector('#g-total');
+      const wEl = el.querySelector('#g-wreath');
+
+      const modeNow = () => (typeEl.value === 'group' ? modeEl.value : 'each');
+      const totalNum = () => (modeNow() === 'total' ? Number(totalEl.value) || 0 : members.reduce((s, m) => s + (Number(m.amount) || 0), 0));
+      const wreathNum = () => Number(wEl.value) || 0;
+
+      const refresh = () => {
+        const t = totalNum();
+        const w = wreathNum();
+        el.querySelector('#g-sum').textContent = money(Math.round(t * 100));
+        el.querySelector('#g-wlabel').textContent = '其中炮火花圈 ' + money(Math.round(w * 100));
+        const net = el.querySelector('#g-netlabel');
+        net.textContent = '现金实收 ' + money(Math.round((t - w) * 100));
+        net.style.color = w > t ? 'var(--accent)' : '';
+      };
+
       const renderMembers = () => {
-        const isGroup = el.querySelector('#g-type').value === 'group';
+        const isGroup = typeEl.value === 'group';
+        const one = isGroup && modeEl.value === 'total';
         const box = el.querySelector('#g-members');
         box.innerHTML = members
           .map(
             (m, i) => `<div style="display:flex;gap:8px;margin-bottom:8px">
               <input class="input" data-mn="${i}" placeholder="${isGroup ? '姓名' : '姓名，如 张三'}" value="${esc(m.name)}" style="flex:1.4">
-              <input class="input" data-ma="${i}" type="number" inputmode="decimal" placeholder="金额" value="${m.amount || ''}" style="flex:1">
+              ${one ? '' : `<input class="input" data-ma="${i}" type="number" inputmode="decimal" placeholder="金额" value="${m.amount || ''}" style="flex:1">`}
               ${isGroup && members.length > 1 ? `<button class="btn btn-sm" data-mdel="${i}" style="min-width:44px">×</button>` : ''}
             </div>`
           )
           .join('');
         el.querySelector('#g-addm').style.display = isGroup ? 'inline-flex' : 'none';
+        el.querySelector('#g-modewrap').style.display = isGroup ? 'block' : 'none';
+        el.querySelector('#g-totalbox').style.display = one ? 'block' : 'none';
         el.querySelector('#g-mhint').textContent = isGroup ? '（一个红包里包了谁，逐行填）' : '';
         $$('[data-mn]', box).forEach((i2) => (i2.oninput = (ev) => (members[+i2.dataset.mn].name = ev.target.value)));
-        $$('[data-ma]', box).forEach((i2) => (i2.oninput = (ev) => { members[+i2.dataset.ma].amount = Number(ev.target.value) || 0; sum(); }));
-        $$('[data-mdel]', box).forEach((b) => (b.onclick = () => { members.splice(+b.dataset.mdel, 1); renderMembers(); sum(); }));
-        sum();
+        $$('[data-ma]', box).forEach((i2) => (i2.oninput = (ev) => { members[+i2.dataset.ma].amount = Number(ev.target.value) || 0; refresh(); }));
+        $$('[data-mdel]', box).forEach((b) => (b.onclick = () => { members.splice(+b.dataset.mdel, 1); renderMembers(); refresh(); }));
+        refresh();
       };
-      const sum = () => {
-        const t = members.reduce((s, m) => s + (Number(m.amount) || 0), 0);
-        el.querySelector('#g-sum').textContent = money(Math.round(t * 100));
-      };
-      el.querySelector('#g-type').onchange = (ev) => {
+
+      typeEl.onchange = (ev) => {
         el.querySelector('#g-gwrap').style.display = ev.target.value === 'group' ? 'block' : 'none';
         if (ev.target.value === 'group' && members.length === 1) members.push({ name: '', amount: 0 });
         renderMembers();
       };
+      modeEl.onchange = () => renderMembers();
+      totalEl.oninput = refresh;
+      wEl.oninput = refresh;
       el.querySelector('#g-addm').onclick = () => { members.push({ name: '', amount: 0 }); renderMembers(); };
       $$('[data-q]', el).forEach((b) => (b.onclick = () => {
-        members[0].amount = +b.dataset.q;
+        if (modeNow() === 'total') totalEl.value = +b.dataset.q;
+        else members[0].amount = +b.dataset.q;
         renderMembers();
       }));
       el.querySelector('#g-pminus').onclick = () => {
@@ -404,20 +449,26 @@ async function openGiftForm(g, cb) {
 
       el.querySelector('[data-close2]').onclick = closeModal;
       el.querySelector('[data-save]').onclick = async () => {
-        const type = el.querySelector('#g-type').value;
+        const type = typeEl.value;
+        const mode = type === 'group' ? modeEl.value : 'each';
         const body = {
           entry_date: el.querySelector('#g-date').value,
           type,
+          amount_mode: mode,
           group_name: el.querySelector('#g-group').value.trim(),
           pay_method: el.querySelector('#g-pay').value,
           packet_count: Math.max(0, Number(el.querySelector('#g-packet').value) || 0),
           note: el.querySelector('#g-note').value.trim(),
+          total_cents: Math.round(totalNum() * 100),
+          wreath_cents: Math.round(wreathNum() * 100),
           members: members
             .filter((m) => m.name.trim() || Number(m.amount))
-            .map((m) => ({ name: m.name.trim(), amount_cents: Math.round((Number(m.amount) || 0) * 100) })),
+            .map((m) => ({ name: m.name.trim(), amount_cents: mode === 'total' ? 0 : Math.round((Number(m.amount) || 0) * 100) })),
         };
         if (!body.members.length) return toast('请填写随礼人');
         if (body.type === 'group' && !body.group_name) return toast('请填写单位/团体名称');
+        if (body.total_cents <= 0) return toast('请填写礼金金额');
+        if (body.wreath_cents > body.total_cents) return toast('炮火花圈不能大于礼金合计');
         try {
           if (isEdit) await api(`/api/gifts/${g.id}`, { method: 'PUT', body });
           else await api('/api/gifts', { method: 'POST', body });
@@ -445,8 +496,10 @@ async function openGiftDetail(x) {
       ${x.status === 'void' ? '<div class="notice red">该笔已作废</div>' : ''}
       <table class="print-table" style="margin-top:8px">
         <tr><th style="width:80px">姓名</th><th>金额</th></tr>
-        ${ms.map((m) => `<tr><td>${esc(m.name)}</td><td class="num">${money(m.amount_cents)}</td></tr>`).join('')}
-        <tr><th>合计</th><td class="num"><b>${money(x.total_cents)}</b></td></tr>
+        ${ms.map((m) => `<tr><td>${esc(m.name)}</td><td class="num">${m.amount_cents ? money(m.amount_cents) : '—'}</td></tr>`).join('')}
+        <tr><th>礼金合计</th><td class="num"><b>${money(x.total_cents)}</b></td></tr>
+        ${x.wreath_cents ? `<tr><th>其中炮火花圈</th><td class="num">${money(x.wreath_cents)}</td></tr>
+        <tr><th>现金实收</th><td class="num"><b style="color:var(--green)">${money(x.total_cents - x.wreath_cents)}</b></td></tr>` : ''}
       </table>
       <div class="inline-hint">回礼红包：${x.packet_count} 个${x.note ? ' · 备注：' + esc(x.note) : ''}</div>
     `,

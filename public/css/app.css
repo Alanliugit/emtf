@@ -156,6 +156,30 @@ textarea.input { min-height: 74px; resize: vertical; line-height: 1.5; }
 /* 卡片标题里的醒目数字（花圈、香烟等） */
 .num-hl { font-size: 22px; font-weight: 700; color: var(--accent); font-variant-numeric: tabular-nums; padding: 0 2px; }
 .num-hl.green { color: var(--green); }
+/* 搜索框 + 分类筛选 chips */
+.search-card { padding: 10px 12px; }
+.chips {
+  display: flex; gap: 8px; flex-wrap: nowrap; overflow-x: auto;
+  margin-top: 14px; padding: 14px 2px 4px; border-top: 1px dashed var(--line);
+  -webkit-overflow-scrolling: touch; scrollbar-width: none;
+}
+.chips::-webkit-scrollbar { display: none; }
+.chip {
+  flex: 0 0 auto; padding: 7px 14px; border: 0; border-radius: 999px;
+  background: #f2ecdf; color: var(--ink-2); font-size: 13px; line-height: 1.2;
+  cursor: pointer; white-space: nowrap; transition: background 0.15s, color 0.15s;
+}
+.chip:hover { background: #eae2d2; }
+.chip.on { background: var(--accent); color: #fff; font-weight: 600; }
+/* 总览搜索结果 */
+.sr-block { margin-top: 10px; }
+.sr-head {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 8px;
+  font-size: 12.5px; font-weight: 650; color: var(--ink); padding: 4px 2px 6px; border-bottom: 1px solid var(--line);
+}
+.sr-head .muted { font-weight: 500; font-size: 12px; }
+.sr-row { padding: 9px 2px; }
+.sr-more { font-size: 12.5px; color: var(--accent); padding: 8px 2px 2px; cursor: pointer; }
 /* 总览：今日明细滚动 + 更早日期折叠 */
 .day-sub { font-size: 12.5px; color: var(--ink-3); margin: -2px 0 8px; }
 .list.scroll-y { max-height: 296px; overflow-y: auto; -webkit-overflow-scrolling: touch; }

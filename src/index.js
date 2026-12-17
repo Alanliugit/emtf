@@ -135,12 +135,6 @@ async function caseStats(env, c) {
     .bind(caseId)
     .first();
 
-  const extra = await env.DB.prepare(
-    'SELECT COALESCE(SUM(qty),0) AS q, COALESCE(SUM(amount_cents),0) AS money, COUNT(*) AS c FROM rp_distributions WHERE case_id = ?'
-  )
-    .bind(caseId)
-    .first();
-
   const pendingExp = await env.DB.prepare(
     "SELECT COUNT(*) AS n FROM expenses WHERE case_id = ? AND status = 'pending'"
   )
@@ -159,7 +153,11 @@ async function caseStats(env, c) {
     .bind(caseId)
     .first();
 
-  const rpTotal = c.rp_unit_cents ? Math.floor((c.rp_total_cents || 0) / c.rp_unit_cents) : 0;
+  const rpUnit = c.rp_unit_cents || 0;
+  const rpTotal = c.rp_count || 0;
+  // 回礼红包（随礼里勾选的那些）：按「单个红包金额 × 已发个数」计入支出
+  const giftPackets = inc.packets || 0;
+  const rpMoney = giftPackets * rpUnit;
 
   return {
     income_cents: inc.s,
@@ -168,26 +166,26 @@ async function caseStats(env, c) {
     income_net: inc.s - (inc.wreath || 0),
     income_cash: inc.cash,
     income_online: inc.online,
-    expense_cents: exp.s + (extra.money || 0),
-    expense_count: exp.n + (extra.c || 0),
+    expense_cents: exp.s + rpMoney,
+    expense_count: exp.n,
     expense_purchase: exp.s,
-    expense_rp: extra.money || 0,
-    expense_cash: exp.cash + (extra.money || 0),
+    expense_rp: rpMoney,
+    expense_cash: exp.cash + rpMoney,
     expense_online: exp.online,
     expense_credit: exp.credit,
-    cash_balance: inc.cash - exp.cash - (extra.money || 0),
+    cash_balance: inc.cash - exp.cash - rpMoney,
     online_balance: inc.online - exp.online,
-    net_balance: inc.s - exp.s - (extra.money || 0),
+    net_balance: inc.s - exp.s - rpMoney,
     wreath_count: inc.wreath_n || 0,
     wreath_people: inc.wreath_people || 0,
     // 回礼红包（随礼里勾选的那些）与单独发放是两套数据，分开算
-    packets_sent: inc.packets || 0,
-    packets_from_gifts: inc.packets || 0,
-    packets_extra: extra.q || 0,
-    packets_extra_money: extra.money || 0,
+    packets_sent: giftPackets,
+    packets_from_gifts: giftPackets,
     packets_total: rpTotal,
-    rp_total_cents: c.rp_total_cents || 0,
-    rp_unit_cents: c.rp_unit_cents || 0,
+    packets_left: Math.max(0, rpTotal - giftPackets),
+    rp_gift_money: rpMoney,
+    rp_count: rpTotal,
+    rp_unit_cents: rpUnit,
     pending_expenses: pendingExp.n,
     pending_approvals: pendingAppr.n,
     pending_days: pendingDays.n,
@@ -336,7 +334,7 @@ async function route(request, env, url) {
         start_date: c.start_date,
         status: c.status,
         threshold_cents: c.threshold_cents,
-        rp_total_cents: c.rp_total_cents,
+        rp_count: c.rp_count,
         rp_unit_cents: c.rp_unit_cents,
       },
     });
@@ -724,13 +722,12 @@ async function route(request, env, url) {
       'SELECT * FROM rp_distributions WHERE case_id = ? ORDER BY entry_date DESC, created_at DESC LIMIT 200'
     ).bind(c.id).all();
     return ok({
-      rp_total_cents: c.rp_total_cents,
-      rp_unit_cents: c.rp_unit_cents,
+      rp_count: c.rp_count || 0,
+      rp_unit_cents: c.rp_unit_cents || 0,
       packets_total: stats.packets_total,
       packets_sent: stats.packets_sent,
-      packets_from_gifts: stats.packets_from_gifts,
-      packets_extra: stats.packets_extra,
-      packets_extra_money: stats.expense_rp,
+      packets_left: stats.packets_left,
+      rp_gift_money: stats.rp_gift_money,
       items: results,
     });
   }
@@ -738,14 +735,13 @@ async function route(request, env, url) {
   if (p === '/api/rp/settings' && m === 'PUT') {
     if (!isWriter) return bad('家属账号为只读', 403);
     const b = await body();
-    const total = yuan(b.rp_total_cents);
     const unit = yuan(b.rp_unit_cents);
-    if (unit <= 0 || total <= 0) return bad('请填写红包总金额与单个金额');
-    if (total % unit !== 0) return bad(`金额除不尽：${total / 100} ÷ ${unit / 100}，请调整成整数个红包`);
-    await env.DB.prepare('UPDATE cases SET rp_total_cents=?, rp_unit_cents=? WHERE id=?')
-      .bind(total, unit, c.id).run();
-    await audit(env, c.id, user.id, 'rp.settings', `${total}/${unit}`);
-    return ok({ packets_total: Math.floor(total / unit) });
+    const count = Math.max(0, Math.min(99999, Math.floor(Number(b.rp_count) || 0)));
+    if (unit <= 0 && count <= 0) return bad('请填写单个红包金额和红包总数');
+    await env.DB.prepare('UPDATE cases SET rp_unit_cents=?, rp_count=?, rp_total_cents=? WHERE id=?')
+      .bind(unit, count, unit * count, c.id).run();
+    await audit(env, c.id, user.id, 'rp.settings', `${count}个/${unit}`);
+    return ok({ packets_total: count });
   }
 
   if (p === '/api/rp/distributions' && m === 'POST') {
@@ -863,21 +859,21 @@ async function route(request, env, url) {
       `SELECT entry_date AS day, SUM(total_cents) s, COUNT(*) n, SUM(packet_count) p, SUM(wreath_cents) w FROM gifts
        WHERE case_id = ? AND status='normal' GROUP BY entry_date`
     ).bind(c.id).all();
-    const rpDays = await env.DB.prepare(
-      `SELECT entry_date AS day, SUM(count) s, SUM(amount_cents) money, COUNT(*) c FROM rp_distributions WHERE case_id = ? GROUP BY entry_date`
-    ).bind(c.id).all();
+    const rpUnit = c.rp_unit_cents || 0;
     const setts = await env.DB.prepare('SELECT * FROM day_settlements WHERE case_id = ?').bind(c.id).all();
 
     const map = {};
     const t = (d) => (map[d] ||= { day: d, income: 0, income_n: 0, wreath: 0, expense: 0, expense_n: 0, packets: 0, extra_packets: 0, status: 'open' });
     for (const r of expDays.results) { t(r.day).expense = r.s; t(r.day).expense_n = r.n; }
-    for (const r of giftDays.results) { t(r.day).income = r.s; t(r.day).income_n = r.n; t(r.day).packets = r.p || 0; t(r.day).wreath = r.w || 0; }
-    for (const r of rpDays.results) {
+    for (const r of giftDays.results) {
       const o = t(r.day);
-      o.extra_packets = r.s || 0;
-      o.rp_money = r.money || 0;
-      o.expense += r.money || 0;
-      o.expense_n += r.c || 0;
+      o.income = r.s;
+      o.income_n = r.n;
+      o.packets = r.p || 0;
+      o.wreath = r.w || 0;
+      // 当天勾选回礼红包的个数 × 单个金额，计入当天支出
+      o.rp_money = (r.p || 0) * rpUnit;
+      o.expense += o.rp_money;
     }
     for (const s of setts.results) {
       const o = t(s.day);
@@ -900,9 +896,9 @@ async function route(request, env, url) {
         `SELECT COALESCE(SUM(total_cents),0) s FROM expenses WHERE case_id=? AND entry_date=? AND status='normal' AND pay_method='cash'`
       ).bind(c.id, d.day).first();
       const cr = await env.DB.prepare(
-        'SELECT COALESCE(SUM(amount_cents),0) s FROM rp_distributions WHERE case_id=? AND entry_date=?'
+        `SELECT COALESCE(SUM(packet_count),0) n FROM gifts WHERE case_id=? AND entry_date=? AND status='normal'`
       ).bind(c.id, d.day).first();
-      cash += ci.s - ce.s - cr.s;
+      cash += ci.s - ce.s - (cr.n || 0) * rpUnit;
       d.cash_day_in = ci.s;
       d.cash_day_out = ce.s + cr.s;
       d.cash_balance = cash;
@@ -918,14 +914,15 @@ async function route(request, env, url) {
         (SELECT COALESCE(SUM(total_cents),0) FROM gifts WHERE case_id=? AND entry_date=? AND status='normal') AS income,
         (SELECT COALESCE(SUM(total_cents),0) FROM expenses WHERE case_id=? AND entry_date=? AND status='normal') AS expense,
         (SELECT COUNT(*) FROM expenses WHERE case_id=? AND entry_date=? AND status='pending') AS pending_exp,
-        (SELECT COALESCE(SUM(amount_cents),0) FROM rp_distributions WHERE case_id=? AND entry_date=?) AS rp
+        (SELECT COALESCE(SUM(packet_count),0) FROM gifts WHERE case_id=? AND entry_date=? AND status='normal') AS packets
       `
     ).bind(c.id, day, c.id, day, c.id, day, c.id, day).first();
     if (snap.pending_exp > 0) return bad('该日还有待家属审批的大额支出，审批后才能提交核算');
 
     const exist = await env.DB.prepare('SELECT * FROM day_settlements WHERE case_id=? AND day=?').bind(c.id, day).first();
-    // 快照口径：礼金（不含礼炮花圈）+ 支出（含单独发放红包）
-    const snapshot = JSON.stringify({ income: snap.income, expense: snap.expense + (snap.rp || 0), rp: snap.rp || 0 });
+    // 快照口径：礼金（不含礼炮花圈）；支出 = 采购 + 当天回礼红包（个数 × 单个金额）
+    const rpMoney = (snap.packets || 0) * (c.rp_unit_cents || 0);
+    const snapshot = JSON.stringify({ income: snap.income, expense: snap.expense + rpMoney, rp: rpMoney, packets: snap.packets || 0 });
     if (exist) {
       if (exist.status === 'confirmed') return bad('该日已确认，无需重复提交');
       await env.DB.prepare(
@@ -1066,7 +1063,7 @@ async function route(request, env, url) {
       'SELECT l.*, g.name AS cig_name, g.unit AS cig_unit FROM cigarette_logs l JOIN cigarettes g ON g.id = l.cig_id WHERE l.case_id = ? ORDER BY l.entry_date ASC, l.created_at ASC'
     ).bind(c.id).all();
     return ok({
-      case: { code: c.code, deceased_name: c.deceased_name, start_date: c.start_date, contact: c.contact, created_at: c.created_at },
+      case: { code: c.code, deceased_name: c.deceased_name, start_date: c.start_date, contact: c.contact, created_at: c.created_at, rp_unit_cents: c.rp_unit_cents || 0, rp_count: c.rp_count || 0 },
       expenses: expenses.results,
       gifts: gifts.results,
       days,

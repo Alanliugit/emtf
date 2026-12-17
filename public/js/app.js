@@ -371,23 +371,20 @@ async function renderHome(silent) {
       </div>
     </div>
 
-    <div class="card" style="margin-top:14px;cursor:pointer" data-go="wreath">
-      <div class="card-head"><h3>花圈 <span class="num-hl">${st.wreath_count || 0}</span> 个</h3><span class="muted">看名单 →</span></div>
-      <div class="row" style="border:none;padding-top:0">
-        <div class="grow">
-          <div class="s">${st.wreath_people || 0} 人送花圈${st.income_wreath ? ` · 礼炮花圈 <span class="hl-wreath">${money(st.income_wreath)} 不计现金</span>` : ''}</div>
-        </div>
+    <div class="pair" style="margin-top:14px">
+      ${(d.cigarettes && d.cigarettes.length) ? `<div class="card mini">
+        <div class="card-head"><h3>香烟余量 <span class="num-hl green">${d.cigarettes.reduce((s2, x) => s2 + (x.left || 0), 0)}</span> 包</h3></div>
+        <div class="s" style="font-size:12.5px;color:var(--ink-3)">${d.cigarettes.length} 种 · 已领 ${d.cigarettes.reduce((s2, x) => s2 + (x.used || 0), 0)} 包</div>
+        <div class="s" style="font-size:12.5px;color:var(--ink-2);margin-top:4px">${d.cigarettes.slice(0, 2).map((x) => `${esc(x.name)} ${x.left}`).join(' · ') || '—'}</div>
+        <a href="#/cigs" data-nav="cigs" style="font-size:12.5px;color:var(--accent);margin-top:8px;display:inline-block">台账 →</a>
+      </div>` : ''}
+      <div class="card mini" style="cursor:pointer" data-go="wreath">
+        <div class="card-head"><h3>花圈 <span class="num-hl">${st.wreath_count || 0}</span> 个</h3></div>
+        <div class="s" style="font-size:12.5px;color:var(--ink-3)">${st.wreath_people || 0} 人送花圈</div>
+        <div class="s" style="font-size:12.5px;color:var(--ink-2);margin-top:4px">${st.income_wreath ? `礼炮花圈 <span class="hl-wreath">${money(st.income_wreath)} 不计现金</span>` : '暂无人折价'}</div>
+        <a href="#/gifts" data-nav="gifts" style="font-size:12.5px;color:var(--accent);margin-top:8px;display:inline-block">看名单 →</a>
       </div>
     </div>
-
-    ${(d.cigarettes && d.cigarettes.length) ? `<div class="card">
-      <div class="card-head"><h3>香烟余量 <span class="num-hl green">${d.cigarettes.reduce((s2, x) => s2 + (x.left || 0), 0)}</span> 包</h3><a href="#/cigs" data-nav="cigs" class="muted">台账 →</a></div>
-      <div class="list">
-        ${d.cigarettes.map((x) => `<div class="row"><div class="grow"><div class="t">${esc(x.name)}</div>
-          <div class="s">领走 ${x.used} ${esc(x.unit || '包')} · 合计 ${x.qty}</div></div>
-          <div class="muted" style="white-space:nowrap">余 ${x.left} ${esc(x.unit || '包')}</div></div>`).join('')}
-      </div>
-    </div>` : ''}
 
     <div class="card">
       <div class="card-head"><h3>最近支出</h3><a href="#/expenses" data-nav="expenses" class="muted">全部 →</a></div>

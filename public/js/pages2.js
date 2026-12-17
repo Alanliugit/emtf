@@ -164,7 +164,8 @@ async function renderDays(silent) {
                   <span style="margin-left:auto">收 <b style="color:var(--green)">${money(x.income)}</b> · 支 <b style="color:var(--accent)">${money(x.expense)}</b></span>
                 </div>
                 <div class="muted" style="display:flex;gap:16px;flex-wrap:wrap">
-                  <span>现金结余 ${money(x.cash_balance)}</span>
+                  ${x.wreath ? `<span>含炮火花圈 ${money(x.wreath)}</span>` : ''}
+                  <span>当日结余 ${money(x.cash_balance)}</span>
                   <span>回礼 ${x.packets + x.extra_packets} 个</span>
                   ${x.confirmed_at ? `<span>确认于 ${localTime(x.confirmed_at)}</span>` : ''}
                 </div>
@@ -314,7 +315,7 @@ async function renderExport(silent) {
   const canDelete = isWriter() && c.status !== 'delete_pending';
   content.innerHTML = `
     <div class="card">
-      <div class="card-head"><h3>案件信息</h3><span class="badge">${esc(c.code || '')}</span>${c.status === 'delete_pending' ? '<span class="tag rejected">待删除</span>' : ''}</div>
+      <div class="card-head"><h3>事件信息</h3><span class="badge">${esc(c.code || '')}</span>${c.status === 'delete_pending' ? '<span class="tag rejected">待删除</span>' : ''}</div>
       <div class="list">
         <div class="row" style="border:none"><div class="grow"><div class="t">${esc(c.deceased_name || '')}</div><div class="s">联系人 ${esc(c.contact || '—')} · 开始 ${esc(c.start_date || '—')}</div></div></div>
       </div>
@@ -460,6 +461,16 @@ async function renderAdmin(silent) {
     </div>
 
     <div class="card" style="margin-top:14px">
+      <div class="card-head"><h3>修改管理员密码</h3><span class="muted">当前账号 ${esc(S.me.username)}</span></div>
+      <div class="grid2">
+        <div class="field"><label>原密码</label><input class="input" id="apw-old" type="password" autocomplete="current-password"></div>
+        <div class="field"><label>新密码（至少 6 位）</label><input class="input" id="apw-new" type="password" autocomplete="new-password"></div>
+      </div>
+      <button class="btn btn-block" id="apw-save">修改密码</button>
+      <div class="inline-hint">上线后请立刻改掉 admin/admin；忘记密码用 node reset-pw.mjs admin 重置。推荐码只发给真正要用的人。</div>
+    </div>
+
+    <div class="card" style="margin-top:14px">
       <div class="card-head"><h3>生成推荐码</h3><span class="muted">给对方后，对方才能开通</span></div>
       <div style="display:flex;gap:10px;flex-wrap:wrap">
         <select class="select" id="iv-days" style="max-width:180px">
@@ -537,6 +548,21 @@ async function renderAdmin(silent) {
   $$('[data-copy]').forEach((b) => (b.onclick = () => {
     navigator.clipboard?.writeText(b.dataset.copy).then(() => toast('已复制')).catch(() => toast(b.dataset.copy));
   }));
+  const apw = $('#apw-save');
+  if (apw)
+    apw.onclick = async () => {
+      const o = $('#apw-old').value;
+      const n = $('#apw-new').value;
+      if (!o || !n) return toast('请填写原密码与新密码');
+      try {
+        await api('/api/change-password', { method: 'POST', body: { old_password: o, new_password: n } });
+        $('#apw-old').value = '';
+        $('#apw-new').value = '';
+        toast('密码已修改');
+      } catch (e) {
+        toast(e.message);
+      }
+    };
   $$('[data-reset]').forEach((b) => (b.onclick = async () => {
     if (!(await confirmSheet('重置该案件的密码？', '两个账号的密码都会恢复为账号本身（如 JZ-B7K3M-01），方便对方重新登录。', '重置'))) return;
     try {

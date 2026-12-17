@@ -247,6 +247,7 @@ function bindShell() {
   $$('[data-nav]').forEach((el) => {
     el.onclick = () => {
       const r = el.dataset.nav;
+      S.giftWreathOnly = false;      // 手动点导航时退出「只看花圈」
       if (r === S.route) return;
       location.hash = '#/' + r;
       S.route = r;
@@ -354,19 +355,18 @@ async function renderHome(silent) {
     ${writerHtml}
     ${pendingHtml}
     <div class="stats">
-      <div class="stat income"><div class="k">礼金合计</div><div class="v">${money(st.income_cents)}</div><div class="d">${st.income_count} 笔随礼${st.wreath_count ? ' · 花圈 ' + st.wreath_count + ' 个' : ''}${st.income_wreath ? ' · 礼炮花圈 ' + money(st.income_wreath) + '（不计入）' : ''}</div></div>
+      <div class="stat income"><div class="k">礼金合计</div><div class="v">${money(st.income_cents)}</div><div class="d">现金 ${money(st.income_cash)} · 微信 ${money(st.income_online)}</div></div>
       <div class="stat expense"><div class="k">支出合计</div><div class="v">${money(st.expense_cents)}</div><div class="d">${st.expense_count} 笔${st.expense_rp ? ' · 含红包 ' + money(st.expense_rp) : ''}</div></div>
       <div class="stat balance"><div class="k">收支结余</div><div class="v">${money(st.net_balance)}</div><div class="d">礼金合计 − 支出合计</div></div>
-      <div class="stat"><div class="k">微信礼金</div><div class="v">${money(st.income_online)}</div><div class="d">微信/转账收款${st.expense_online ? ' · 微信付出 ' + money(st.expense_online) : ''}</div></div>
+      <div class="stat" data-go="redpacket" style="cursor:pointer"><div class="k">回礼/红包</div><div class="v">${st.packets_sent} <span style="font-size:14px;color:var(--ink-3);font-weight:400">/ ${st.packets_total || '—'} 个</span></div><div class="d">${st.rp_unit_cents ? `单个 ${money(st.rp_unit_cents)} · 剩余 ${Math.max(0, (st.packets_total || 0) - st.packets_sent)} 个` : '尚未设置红包金额'}</div></div>
     </div>
 
-    <div class="card" style="margin-top:14px">
-      <div class="card-head"><h3>回礼/红包</h3><a href="#/redpacket" data-nav="redpacket" class="muted">明细 →</a></div>
+    <div class="card" style="margin-top:14px;cursor:pointer" data-go="wreath">
+      <div class="card-head"><h3>花圈</h3><span class="muted">看名单 →</span></div>
       <div class="row" style="border:none;padding-top:0">
         <div class="grow">
-          <div class="t">已发 ${st.packets_sent} / ${st.packets_total || '—'} 个</div>
-          <div class="bar"><i style="width:${st.packets_total ? Math.min(100, (st.packets_sent / st.packets_total) * 100) : 0}%"></i></div>
-          <div class="s">${st.rp_unit_cents ? `单个 ${money(st.rp_unit_cents)} · 预算 ${money(st.rp_total_cents)}` : '记账人尚未设置红包金额'}</div>
+          <div class="t" style="font-size:20px">${st.wreath_count || 0} <span class="muted" style="font-size:13px">个</span></div>
+          <div class="s">${st.wreath_people || 0} 人送花圈${st.income_wreath ? ` · 礼炮花圈 <span class="hl-wreath">${money(st.income_wreath)} 不计现金</span>` : ''}</div>
         </div>
       </div>
     </div>
@@ -420,6 +420,13 @@ async function renderHome(silent) {
   bindShell();
   $$('[data-goday]').forEach((b) => (b.onclick = () => { location.hash = '#/days'; S.route = 'days'; render(); }));
   $$('[data-goappr]').forEach((b) => (b.onclick = () => openApprovals()));
+  $$('[data-go]').forEach((el) => (el.onclick = () => {
+    const r = el.dataset.go === 'wreath' ? 'gifts' : el.dataset.go;   // 花圈卡进礼金页并只看花圈
+    S.giftWreathOnly = el.dataset.go === 'wreath';
+    location.hash = '#/' + r;
+    S.route = r;
+    render();
+  }));
   const ae = $('[data-add-expense]');
   if (ae) ae.onclick = () => openExpenseForm(null, () => renderHome());
   const ag = $('[data-add-gift]');

@@ -156,6 +156,41 @@ textarea.input { min-height: 74px; resize: vertical; line-height: 1.5; }
 /* 卡片标题里的醒目数字（花圈、香烟等） */
 .num-hl { font-size: 22px; font-weight: 700; color: var(--accent); font-variant-numeric: tabular-nums; padding: 0 2px; }
 .num-hl.green { color: var(--green); }
+/* 两卡并排（香烟 / 花圈） */
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; align-items: stretch; }
+.pair .card.mini { margin: 0; padding: 12px 13px; display: flex; flex-direction: column; }
+.pair .card.mini .card-head { margin-bottom: 4px; padding: 0; }
+.pair .card.mini .card-head h3 { font-size: 13.5px; }
+.pair .card.mini .num-hl { font-size: 19px; }
+.pair .card.mini a { margin-top: auto; }
+@media (max-width: 359px) { .pair { grid-template-columns: 1fr; } }
+/* 支出物品行：桌面单行，手机两行 */
+.items-head { display: grid; grid-template-columns: 22px 1.6fr .8fr .8fr 1fr 1fr auto; gap: 6px; margin-bottom: 4px; font-size: 11px; color: var(--ink-3); }
+.item-row { display: grid; grid-template-columns: 22px 1.6fr .8fr .8fr 1fr 1fr auto; gap: 6px; margin-bottom: 6px; align-items: center; }
+.item-row .it-nums { display: contents; }
+.item-row .it-nums .cell { display: contents; }
+.item-row .it-nums .cell-lbl { display: none; }
+.item-row .it-del { min-width: 38px; }
+@media (max-width: 760px) {
+  .items-head { display: none; }
+  .item-row {
+    grid-template-columns: 22px 1fr auto; grid-template-areas: "no name del" ". nums nums";
+    row-gap: 6px; padding-bottom: 9px; border-bottom: 1px dashed var(--line); margin-bottom: 10px;
+  }
+  .item-row .row-no { grid-area: no; }
+  .item-row .it-name { grid-area: name; }
+  .item-row .it-del { grid-area: del; }
+  .item-row .it-nums { grid-area: nums; display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+  .item-row .it-nums .cell { display: flex; flex-direction: column; gap: 2px; }
+  .item-row .it-nums .cell-lbl { display: block; font-size: 10.5px; color: var(--ink-3); padding-left: 3px; }
+  .item-row .it-nums .input { padding: 8px 6px; font-size: 13px; }
+}
+/* 可增删行的序号 */
+.row-no {
+  flex: 0 0 auto; min-width: 20px; height: 20px; border-radius: 50%; background: var(--surface-2);
+  color: var(--ink-3); font-size: 11.5px; font-weight: 600; display: inline-flex; align-items: center;
+  justify-content: center; font-variant-numeric: tabular-nums;
+}
 /* 礼炮花圈：不计现金，用底色提醒 */
 .hl-wreath { display: inline-block; font-size: 11.5px; line-height: 1.5; padding: 1px 6px; border-radius: 6px; background: #fdf0e2; color: #a4581c; border: 1px solid #f3dcc4; font-weight: 500; }
 .hl-wreath b { color: #8a4310; }

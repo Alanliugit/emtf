@@ -1,5 +1,5 @@
 /* ================= 各页面 ================= */
-const CATS = ['棺木', '寿衣', '酒席', '烟酒', '乐队', '纸扎', '车费', '红包', '杂支', '其他'];
+const CATS = ['祭祀用品', '灵堂搭建', '瓜子水果', '棋牌纸笔', '酒水香烟', '烟火鞭炮'];
 const isWriter = () => S.me && S.me.role === 'bookkeeper';
 const isFamily = () => S.me && S.me.role === 'family';
 
@@ -90,7 +90,8 @@ async function openExpenseForm(exp, cb) {
       files = r.items || [];
     } catch {}
   }
-  const e = exp || { entry_date: todayStr(), category: '其他', qty: 1, unit: '', pay_method: 'cash', item_name: '', buyer: '', note: '', unit_price_cents: 0, total_cents: 0 };
+  const e = exp || { entry_date: todayStr(), category: CATS[0], qty: 1, unit: '', pay_method: 'cash', item_name: '', buyer: '', note: '', unit_price_cents: 0, total_cents: 0 };
+  const catInList = CATS.includes(e.category);
 
   sheet({
     title: isEdit ? '修改支出' : '记一笔支出',
@@ -98,18 +99,34 @@ async function openExpenseForm(exp, cb) {
     body: `
       <div class="grid2">
         <div class="field"><label>日期</label><input class="input" id="f-date" type="date" value="${esc(e.entry_date)}"></div>
-        <div class="field"><label>分类</label>
-          <select class="select" id="f-cat">${CATS.map((c) => `<option ${c === e.category ? 'selected' : ''}>${c}</option>`).join('')}</select>
+        <div class="field"><label>用途 / 分类</label>
+          <select class="select" id="f-cat">
+            ${CATS.map((c) => `<option ${c === e.category ? 'selected' : ''}>${c}</option>`).join('')}
+            <option value="__custom" ${catInList ? '' : 'selected'}>自定义…</option>
+          </select>
         </div>
       </div>
-      <div class="field"><label>物品名称</label><input class="input" id="f-name" placeholder="如 中华烟" value="${esc(e.item_name)}"></div>
-      <div class="grid3">
-        <div class="field"><label>单位</label><input class="input" id="f-unit" placeholder="条/箱/桌" value="${esc(e.unit || '')}"></div>
-        <div class="field"><label>数量</label><input class="input" id="f-qty" type="number" inputmode="decimal" step="0.01" value="${e.qty}"></div>
-        <div class="field"><label>单价（元）</label><input class="input" id="f-price" type="number" inputmode="decimal" step="0.01" value="${e.unit_price_cents ? yuanNum(e.unit_price_cents) : ''}"></div>
+      <div class="field" id="f-catwrap" style="display:${catInList ? 'none' : 'block'}">
+        <input class="input" id="f-cat-input" placeholder="自己写一个用途，如 抬棺人工" value="${catInList ? '' : esc(e.category || '')}">
       </div>
-      <div class="field"><label>总价（元）</label><input class="input" id="f-total" type="number" inputmode="decimal" step="0.01" value="${e.total_cents ? yuanNum(e.total_cents) : ''}">
-        <div class="inline-hint">填数量与单价会自动算总价，也可直接改总价</div></div>
+
+      <div class="field">
+        <div style="display:flex;align-items:center;margin-bottom:6px">
+          <span style="font-size:13px;color:var(--ink-2);font-weight:500;flex:1">物品明细</span>
+          <button class="btn btn-sm" id="f-additem" type="button">＋ 加一行</button>
+        </div>
+        <div style="display:grid;grid-template-columns:1.6fr .8fr .8fr 1fr 1fr auto;gap:6px;margin-bottom:4px;font-size:11px;color:var(--ink-3)">
+          <span>物品名称</span><span>单位</span><span>数量</span><span>单价</span><span>总价</span><span></span>
+        </div>
+        <div id="f-items"></div>
+        <div class="card" style="box-shadow:none;background:var(--surface-2);padding:10px 14px;margin-top:6px">
+          <div style="display:flex;justify-content:space-between;align-items:center">
+            <span class="muted">这一笔合计</span>
+            <b style="font-size:19px;color:var(--accent)" id="f-sum">¥0</b>
+          </div>
+        </div>
+      </div>
+
       <div class="grid2">
         <div class="field"><label>采购人</label><input class="input" id="f-buyer" placeholder="谁去买的" value="${esc(e.buyer || '')}"></div>
         <div class="field"><label>支付方式</label>
@@ -121,23 +138,77 @@ async function openExpenseForm(exp, cb) {
         <div class="thumbs" id="f-thumbs">${files.map((k) => `<img src="/api/file/${encodeURIComponent(k)}" data-k="${esc(k)}">`).join('')}</div>
       </div>
       <div class="field"><label>备注</label><textarea class="input" id="f-note" placeholder="选填">${esc(e.note || '')}</textarea></div>
-      ${S.caseInfo && S.caseInfo.threshold_cents ? `<div class="inline-hint">单笔 ≥ ${money(S.caseInfo.threshold_cents)} 将自动进入家属审批</div>` : ''}
+      ${S.caseInfo && S.caseInfo.threshold_cents ? `<div class="inline-hint">单笔 ≥ ${money(S.caseInfo.threshold_cents)} 将自动进入家属审批（按一行一个金额算）</div>` : ''}
     `,
     foot: `<button class="btn btn-block" data-close2>取消</button><button class="btn btn-primary btn-block" data-save>保存</button>`,
     onMount: (el) => {
       const keys = [...files];
-      const qty = el.querySelector('#f-qty');
-      const price = el.querySelector('#f-price');
-      const total = el.querySelector('#f-total');
-      let manual = false;
-      const recalc = () => {
-        if (manual) return;
-        const t = (Number(qty.value) || 0) * (Number(price.value) || 0);
-        total.value = t ? +t.toFixed(2) : '';
+      let rows = [
+        {
+          name: e.item_name || '',
+          unit: e.unit || '',
+          qty: e.qty || 1,
+          price: e.unit_price_cents ? e.unit_price_cents / 100 : 0,
+          total: e.total_cents ? e.total_cents / 100 : 0,
+          manual: !!e.total_cents && Math.abs((e.qty || 1) * ((e.unit_price_cents || 0) / 100) - e.total_cents / 100) > 0.01,
+        },
+      ];
+      const sumEl = el.querySelector('#f-sum');
+
+      const refreshSum = () => {
+        const t = rows.reduce((s, r) => s + (Number(r.total) || 0), 0);
+        sumEl.textContent = money(Math.round(t * 100));
       };
-      qty.oninput = recalc;
-      price.oninput = recalc;
-      total.oninput = () => (manual = true);
+
+      const renderRows = () => {
+        const box = el.querySelector('#f-items');
+        box.innerHTML = rows
+          .map(
+            (r, i) => `<div style="display:grid;grid-template-columns:1.6fr .8fr .8fr 1fr 1fr auto;gap:6px;margin-bottom:6px;align-items:center">
+            <input class="input" data-in="${i}" placeholder="物品，如 中华烟" value="${esc(r.name)}">
+            <input class="input" data-iu="${i}" placeholder="单位" value="${esc(r.unit)}">
+            <input class="input" data-iq="${i}" type="number" inputmode="decimal" step="0.01" placeholder="数量" value="${r.qty || ''}">
+            <input class="input" data-ip="${i}" type="number" inputmode="decimal" step="0.01" placeholder="单价" value="${r.price || ''}">
+            <input class="input" data-it="${i}" type="number" inputmode="decimal" step="0.01" placeholder="总价" value="${r.total || ''}">
+            ${rows.length > 1 ? `<button class="btn btn-sm" data-idel="${i}" style="min-width:38px">×</button>` : '<span></span>'}
+          </div>`
+          )
+          .join('');
+        $$('[data-in]', box).forEach((inp) => (inp.oninput = () => { rows[+inp.dataset.in].name = inp.value; }));
+        $$('[data-iu]', box).forEach((inp) => (inp.oninput = () => { rows[+inp.dataset.iu].unit = inp.value; }));
+        $$('[data-iq]', box).forEach((inp) => (inp.oninput = () => {
+          const r = rows[+inp.dataset.iq];
+          r.qty = Number(inp.value) || 0;
+          if (!r.manual) r.total = +((r.qty || 0) * (r.price || 0)).toFixed(2);
+          const t = box.querySelector(`[data-it="${inp.dataset.iq}"]`);
+          if (t) t.value = r.total || '';
+          refreshSum();
+        }));
+        $$('[data-ip]', box).forEach((inp) => (inp.oninput = () => {
+          const r = rows[+inp.dataset.ip];
+          r.price = Number(inp.value) || 0;
+          if (!r.manual) r.total = +((r.qty || 0) * (r.price || 0)).toFixed(2);
+          const t = box.querySelector(`[data-it="${inp.dataset.ip}"]`);
+          if (t) t.value = r.total || '';
+          refreshSum();
+        }));
+        $$('[data-it]', box).forEach((inp) => (inp.oninput = () => {
+          const r = rows[+inp.dataset.it];
+          r.total = Number(inp.value) || 0;
+          r.manual = true;
+          refreshSum();
+        }));
+        $$('[data-idel]', box).forEach((b) => (b.onclick = () => { rows.splice(+b.dataset.idel, 1); renderRows(); }));
+        refreshSum();
+      };
+
+      el.querySelector('#f-additem').onclick = () => { rows.push({ name: '', unit: '', qty: 1, price: 0, total: 0, manual: false }); renderRows(); };
+      renderRows();
+
+      el.querySelector('#f-cat').onchange = (ev) => {
+        el.querySelector('#f-catwrap').style.display = ev.target.value === '__custom' ? 'block' : 'none';
+        if (ev.target.value === '__custom') el.querySelector('#f-cat-input').focus();
+      };
 
       el.querySelector('#f-file').onchange = async (ev) => {
         const fl = [...ev.target.files].slice(0, 4);
@@ -154,29 +225,59 @@ async function openExpenseForm(exp, cb) {
           }
         }
       };
+
       el.querySelector('[data-close2]').onclick = closeModal;
       el.querySelector('[data-save]').onclick = async () => {
-        const body = {
+        const catSel = el.querySelector('#f-cat').value;
+        const category = catSel === '__custom' ? el.querySelector('#f-cat-input').value.trim() : catSel;
+        if (!category) return toast('请填写用途/分类');
+        const common = {
           entry_date: el.querySelector('#f-date').value,
-          category: el.querySelector('#f-cat').value,
-          item_name: el.querySelector('#f-name').value.trim(),
-          unit: el.querySelector('#f-unit').value.trim(),
-          qty: Number(qty.value) || 1,
-          unit_price: Number(price.value) || 0,
-          total_cents: total.value ? Math.round(Number(total.value) * 100) : 0,
+          category,
           buyer: el.querySelector('#f-buyer').value.trim(),
           pay_method: el.querySelector('#f-pay').value,
           note: el.querySelector('#f-note').value.trim(),
-          files: keys,
         };
-        if (!body.item_name) return toast('请填写物品名称');
-        if (!body.total_cents) return toast('请填写金额');
+        const valid = rows.filter((r) => r.name.trim() && Number(r.total) > 0);
+        if (!valid.length) return toast('请至少填一行物品（名称 + 总价）');
+
         try {
-          const r = isEdit
-            ? await api(`/api/expenses/${exp.id}`, { method: 'PUT', body })
-            : await api('/api/expenses', { method: 'POST', body });
-          closeModal();
-          toast(r.status === 'pending' ? '已保存，等待家属审批' : '已保存');
+          if (isEdit) {
+            const r = valid[0];
+            await api(`/api/expenses/${exp.id}`, {
+              method: 'PUT',
+              body: {
+                ...common,
+                item_name: r.name.trim(),
+                unit: r.unit.trim(),
+                qty: Number(r.qty) || 1,
+                unit_price: Number(r.price) || 0,
+                total_cents: Math.round(Number(r.total) * 100),
+                files: keys,
+              },
+            });
+            closeModal();
+            toast('已保存');
+          } else {
+            let pending = 0;
+            for (const r of valid) {
+              const res = await api('/api/expenses', {
+                method: 'POST',
+                body: {
+                  ...common,
+                  item_name: r.name.trim(),
+                  unit: r.unit.trim(),
+                  qty: Number(r.qty) || 1,
+                  unit_price: Number(r.price) || 0,
+                  total_cents: Math.round(Number(r.total) * 100),
+                  files: keys,
+                },
+              });
+              if (res && res.status === 'pending') pending += 1;
+            }
+            closeModal();
+            toast(pending ? `已保存，${pending} 行等待家属审批` : `已保存 ${valid.length} 行`);
+          }
           cb && cb();
         } catch (err) {
           toast(err.message);
@@ -256,7 +357,8 @@ async function renderGifts(silent) {
   const live = items.filter((x) => x.status === 'normal');
   const total = live.reduce((s, x) => s + x.total_cents, 0);
   const wreath = live.reduce((s, x) => s + (x.wreath_cents || 0), 0);
-  const cash = live.filter((x) => x.pay_method === 'cash').reduce((s, x) => s + x.total_cents - (x.wreath_cents || 0), 0);
+  const wreathN = live.reduce((s, x) => s + (x.wreath_flag ? 1 : 0), 0);
+  const cash = live.filter((x) => x.pay_method === 'cash').reduce((s, x) => s + x.total_cents, 0);
   const packets = live.reduce((s, x) => s + (x.packet_count || 0), 0);
   const personCount = live.reduce((s, x) => s + (x.members || []).length, 0);
   const groups = dayGroup(items);
@@ -266,7 +368,7 @@ async function renderGifts(silent) {
       <div style="flex:1;min-width:140px">
         <div class="muted">礼金合计</div>
         <div style="font-size:24px;font-weight:650;color:var(--green);font-variant-numeric:tabular-nums">${money(total)}</div>
-        <div class="muted" style="margin-top:2px">${live.length} 笔 · ${personCount} 人 · 现金 ${money(cash)}${wreath ? ' · 炮火花圈 ' + money(wreath) : ''} · 回礼 ${packets} 个</div>
+        <div class="muted" style="margin-top:2px">${live.length} 笔 · ${personCount} 人 · 现金 ${money(cash)} · 回礼 ${packets} 个${wreathN ? ' · 花圈 ' + wreathN + ' 个' : ''}${wreath ? ' · 礼炮花圈 ' + money(wreath) : ''}</div>
       </div>
       ${isWriter() ? `<button class="btn btn-green" data-add>＋ 记一笔礼金</button>` : ''}
     </div>
@@ -286,8 +388,8 @@ async function renderGifts(silent) {
                       const title = x.type === 'group' ? x.group_name : names || '—';
                       return `<div class="row" data-gift="${x.id}" style="cursor:pointer">
                         <div class="grow">
-                          <div class="t">${esc(title)} ${x.type === 'group' ? `<span class="tag">团体 ${x.members.length}人</span>` : ''} ${x.wreath_cents ? `<span class="tag">炮火花圈 ${money(x.wreath_cents)}</span>` : ''} ${x.status === 'void' ? '<span class="tag void">已作废</span>' : ''}</div>
-                          <div class="s">${x.type === 'group' ? `团体 ${x.members.length} 人${x.amount_mode === 'total' ? ' · 共金额' : ' · 单金额'}` : payLabel(x.pay_method)} ${x.packet_count ? '· 回礼 ' + x.packet_count + ' 个' : ''}</div>
+                          <div class="t">${esc(title)} ${x.type === 'group' ? `<span class="tag">团体 ${x.members.length}人</span>` : ''} ${x.wreath_flag ? '<span class="tag">花圈</span>' : ''} ${x.wreath_cents ? `<span class="tag">礼炮花圈 ${money(x.wreath_cents)}</span>` : ''} ${x.packet_count ? `<span class="tag">回礼 ${x.packet_count} 个</span>` : ''} ${x.status === 'void' ? '<span class="tag void">已作废</span>' : ''}</div>
+                          <div class="s">${x.type === 'group' ? `团体 ${x.members.length} 人${x.amount_mode === 'total' ? ' · 共金额' : ' · 单金额'}` : payLabel(x.pay_method)}</div>
                         </div>
                         <div class="amt in">${money(x.total_cents)}</div>
                       </div>`;
@@ -308,9 +410,71 @@ async function renderGifts(silent) {
   });
 }
 
+function cnNum(str) {
+  const dig = { 零: 0, 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 };
+  const unit = { 十: 10, 百: 100, 千: 1000 };
+  let section = 0;
+  let num = 0;
+  for (const ch of String(str)) {
+    if (ch in dig) num = dig[ch];
+    else if (ch in unit) {
+      if (!num && unit[ch] === 10) num = 1;
+      section += num * unit[ch];
+      num = 0;
+    }
+  }
+  return section + num;
+}
+
+function parseVoiceGift(text) {
+  const t = String(text || '').replace(/\s+/g, '');
+  let amount = 0;
+  let name = '';
+  let m = t.match(/(\d+(?:\.\d+)?)/);
+  if (m) {
+    amount = Number(m[1]);
+    name = t.replace(m[0], '');
+  } else {
+    m = t.match(/([零一二两三四五六七八九十百千]+)/);
+    if (m) {
+      amount = cnNum(m[1]);
+      name = t.replace(m[0], '');
+    }
+  }
+  name = name.replace(/[，,。.:：、]/g, '').replace(/(随礼|礼金|给了|给的|元|块|钱)/g, '').trim();
+  return { name, amount };
+}
+
+function startVoice(onResult, onError) {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR) return onError && onError('这个浏览器不支持语音识别，请用手机 Chrome / Safari 打开，或手动输入');
+  const rec = new SR();
+  rec.lang = 'zh-CN';
+  rec.interimResults = false;
+  rec.maxAlternatives = 1;
+  let done = false;
+  rec.onresult = (ev) => {
+    done = true;
+    onResult(String(ev.results[0][0].transcript || ''));
+  };
+  rec.onerror = (e) => {
+    done = true;
+    onError && onError('没听清，再试一次（' + (e.error || 'error') + '）');
+  };
+  rec.onend = () => {
+    if (!done) onError && onError('没有听到内容，请再说一次');
+  };
+  try {
+    rec.start();
+    toast('请说姓名和金额，例如「王建国 五百」');
+  } catch {
+    onError && onError('麦克风启动失败，请检查权限');
+  }
+}
+
 async function openGiftForm(g, cb) {
   const isEdit = !!g;
-  const base = g || { entry_date: todayStr(), type: 'individual', group_name: '', pay_method: 'cash', packet_count: 1, note: '', wreath_cents: 0, amount_mode: 'each', total_cents: 0, members: [{ name: '', amount_cents: 0 }] };
+  const base = g || { entry_date: todayStr(), type: 'individual', group_name: '', pay_method: 'cash', packet_count: 0, note: '', wreath_cents: 0, wreath_flag: 0, amount_mode: 'each', total_cents: 0, members: [{ name: '', amount_cents: 0 }] };
   const quick = [100, 200, 300, 500, 1000];
   const initMode = base.amount_mode === 'total' ? 'total' : 'each';
 
@@ -346,22 +510,34 @@ async function openGiftForm(g, cb) {
         <label>礼金总额（整包）</label>
         <input class="input" id="g-total" type="number" inputmode="decimal" placeholder="如 1000" value="${base.total_cents ? base.total_cents / 100 : ''}">
       </div>
-      <div class="field"><label>快捷金额</label><div class="quick" id="g-quick">${quick.map((v) => `<button data-q="${v}">${v}</button>`).join('')}</div></div>
-      <div class="grid2">
-        <div class="field"><label>收款方式</label>
-          <select class="select" id="g-pay">${Object.entries(PAY).map(([k, v]) => `<option value="${k}" ${k === base.pay_method ? 'selected' : ''}>${v}</option>`).join('')}</select>
+      <div class="field">
+        <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px">
+          <span style="font-size:13px;color:var(--ink-2);font-weight:500;flex:1">快捷金额</span>
+          <button class="btn btn-sm" id="g-voice" type="button">🎤 语音登记</button>
         </div>
-        <div class="field"><label>回礼红包（个）</label>
-          <div style="display:flex;gap:8px;align-items:center">
-            <button class="btn btn-sm" id="g-pminus" style="min-width:44px">−</button>
-            <input class="input" id="g-packet" type="number" inputmode="numeric" min="0" value="${base.packet_count || 0}" style="text-align:center">
-            <button class="btn btn-sm" id="g-pplus" style="min-width:44px">＋</button>
-          </div>
+        <div class="quick" id="g-quick">${quick.map((v) => `<button data-q="${v}">${v}</button>`).join('')}</div>
+        <div class="inline-hint" id="g-vhint" style="display:none"></div>
+      </div>
+      <div class="field"><label>收款方式</label>
+        <select class="select" id="g-pay">${Object.entries(PAY).map(([k, v]) => `<option value="${k}" ${k === base.pay_method ? 'selected' : ''}>${v}</option>`).join('')}</select>
+      </div>
+      <div class="field">
+        <label>回礼红包</label>
+        <label class="chk"><input type="checkbox" id="g-back" ${base.packet_count ? 'checked' : ''}> 已回红包</label>
+        <div id="g-packetbox" style="display:${base.packet_count ? 'flex' : 'none'};gap:8px;align-items:center;margin-top:8px">
+          <button class="btn btn-sm" id="g-pminus" style="min-width:44px">−</button>
+          <input class="input" id="g-packet" type="number" inputmode="numeric" min="1" value="${base.packet_count || 1}" style="text-align:center;max-width:92px">
+          <button class="btn btn-sm" id="g-pplus" style="min-width:44px">＋</button>
+          <span class="muted">个</span>
         </div>
       </div>
-      <div class="field"><label>其中炮火花圈（折价）</label>
-        <input class="input" id="g-wreath" type="number" inputmode="decimal" placeholder="没有就留空，如 200" value="${base.wreath_cents ? base.wreath_cents / 100 : ''}">
-        <div class="inline-hint">炮火、花圈这类实物折成钱，算在礼金里；这部分不计入现金实收</div>
+      <div class="field">
+        <label>花圈 / 礼炮</label>
+        <label class="chk"><input type="checkbox" id="g-wflag" ${base.wreath_flag ? 'checked' : ''}> 送了花圈</label>
+        <div style="margin-top:8px">
+          <input class="input" id="g-wreath" type="number" inputmode="decimal" placeholder="礼炮花圈折价（元），没有可留空，如 200" value="${base.wreath_cents ? base.wreath_cents / 100 : ''}">
+          <div class="inline-hint">礼炮花圈只登记，<b>不计入礼金合计</b>，也不计入收支结余</div>
+        </div>
       </div>
       <div class="field"><label>备注</label><textarea class="input" id="g-note" placeholder="选填">${esc(base.note || '')}</textarea></div>
       <div class="card" style="box-shadow:none;background:var(--surface-2);padding:12px 14px">
@@ -370,8 +546,8 @@ async function openGiftForm(g, cb) {
           <b style="font-size:20px;color:var(--green)" id="g-sum">¥0</b>
         </div>
         <div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px;font-size:13px">
-          <span class="muted" id="g-wlabel">其中炮火花圈 ¥0</span>
-          <span class="muted" id="g-netlabel">现金实收 ¥0</span>
+          <span class="muted" id="g-wlabel">礼炮花圈 ¥0（另计）</span>
+          <span class="muted" id="g-netlabel">回礼红包 0 个</span>
         </div>
       </div>
     `,
@@ -386,18 +562,22 @@ async function openGiftForm(g, cb) {
       const totalEl = el.querySelector('#g-total');
       const wEl = el.querySelector('#g-wreath');
 
+      const backEl = el.querySelector('#g-back');
+      const packetBox = el.querySelector('#g-packetbox');
+      const packetEl = el.querySelector('#g-packet');
+      const wflagEl = el.querySelector('#g-wflag');
+
       const modeNow = () => (typeEl.value === 'group' ? modeEl.value : 'each');
       const totalNum = () => (modeNow() === 'total' ? Number(totalEl.value) || 0 : members.reduce((s, m) => s + (Number(m.amount) || 0), 0));
       const wreathNum = () => Number(wEl.value) || 0;
+      const packetNum = () => (backEl.checked ? Math.max(1, Number(packetEl.value) || 1) : 0);
 
       const refresh = () => {
         const t = totalNum();
         const w = wreathNum();
         el.querySelector('#g-sum').textContent = money(Math.round(t * 100));
-        el.querySelector('#g-wlabel').textContent = '其中炮火花圈 ' + money(Math.round(w * 100));
-        const net = el.querySelector('#g-netlabel');
-        net.textContent = '现金实收 ' + money(Math.round((t - w) * 100));
-        net.style.color = w > t ? 'var(--accent)' : '';
+        el.querySelector('#g-wlabel').textContent = '礼炮花圈 ' + money(Math.round(w * 100)) + '（另计）';
+        el.querySelector('#g-netlabel').textContent = backEl.checked ? '回礼红包 ' + packetNum() + ' 个' : '不回红包';
       };
 
       const renderMembers = () => {
@@ -425,12 +605,48 @@ async function openGiftForm(g, cb) {
 
       typeEl.onchange = (ev) => {
         el.querySelector('#g-gwrap').style.display = ev.target.value === 'group' ? 'block' : 'none';
-        if (ev.target.value === 'group' && members.length === 1) members.push({ name: '', amount: 0 });
+        if (ev.target.value === 'group') {
+          if (members.length === 1) members.push({ name: '', amount: 0 });
+        } else {
+          members = [{ name: members[0] ? members[0].name : '', amount: members[0] ? members[0].amount : 0 }];
+        }
         renderMembers();
       };
       modeEl.onchange = () => renderMembers();
       totalEl.oninput = refresh;
       wEl.oninput = refresh;
+      wflagEl.onchange = () => {
+        if (wflagEl.checked && !wEl.value) wEl.focus();
+        refresh();
+      };
+      backEl.onchange = () => {
+        packetBox.style.display = backEl.checked ? 'flex' : 'none';
+        if (backEl.checked && !Number(packetEl.value)) packetEl.value = 1;
+        refresh();
+      };
+      packetEl.oninput = refresh;
+
+      const voiceBtn = el.querySelector('#g-voice');
+      const vhint = el.querySelector('#g-vhint');
+      voiceBtn.onclick = () => {
+        startVoice(
+          (text) => {
+            const r = parseVoiceGift(text);
+            vhint.style.display = 'block';
+            vhint.textContent = '听到：「' + text + '」→ ' + (r.name || '未识别姓名') + ' ' + (r.amount ? r.amount + ' 元' : '未识别金额');
+            if (r.amount) {
+              if (typeEl.value === 'group' && modeEl.value === 'total') totalEl.value = r.amount;
+              else members[0].amount = r.amount;
+            }
+            if (r.name) members[0].name = r.name;
+            renderMembers();
+          },
+          (err) => {
+            vhint.style.display = 'block';
+            vhint.textContent = err;
+          }
+        );
+      };
       el.querySelector('#g-addm').onclick = () => { members.push({ name: '', amount: 0 }); renderMembers(); };
       $$('[data-q]', el).forEach((b) => (b.onclick = () => {
         if (modeNow() === 'total') totalEl.value = +b.dataset.q;
@@ -457,18 +673,18 @@ async function openGiftForm(g, cb) {
           amount_mode: mode,
           group_name: el.querySelector('#g-group').value.trim(),
           pay_method: el.querySelector('#g-pay').value,
-          packet_count: Math.max(0, Number(el.querySelector('#g-packet').value) || 0),
+          packet_count: packetNum(),
           note: el.querySelector('#g-note').value.trim(),
           total_cents: Math.round(totalNum() * 100),
           wreath_cents: Math.round(wreathNum() * 100),
+          wreath_flag: wflagEl.checked ? 1 : 0,
           members: members
             .filter((m) => m.name.trim() || Number(m.amount))
             .map((m) => ({ name: m.name.trim(), amount_cents: mode === 'total' ? 0 : Math.round((Number(m.amount) || 0) * 100) })),
         };
         if (!body.members.length) return toast('请填写随礼人');
         if (body.type === 'group' && !body.group_name) return toast('请填写单位/团体名称');
-        if (body.total_cents <= 0) return toast('请填写礼金金额');
-        if (body.wreath_cents > body.total_cents) return toast('炮火花圈不能大于礼金合计');
+        if (body.total_cents <= 0 && body.wreath_cents <= 0) return toast('请填写礼金金额');
         try {
           if (isEdit) await api(`/api/gifts/${g.id}`, { method: 'PUT', body });
           else await api('/api/gifts', { method: 'POST', body });
@@ -498,10 +714,9 @@ async function openGiftDetail(x) {
         <tr><th style="width:80px">姓名</th><th>金额</th></tr>
         ${ms.map((m) => `<tr><td>${esc(m.name)}</td><td class="num">${m.amount_cents ? money(m.amount_cents) : '—'}</td></tr>`).join('')}
         <tr><th>礼金合计</th><td class="num"><b>${money(x.total_cents)}</b></td></tr>
-        ${x.wreath_cents ? `<tr><th>其中炮火花圈</th><td class="num">${money(x.wreath_cents)}</td></tr>
-        <tr><th>现金实收</th><td class="num"><b style="color:var(--green)">${money(x.total_cents - x.wreath_cents)}</b></td></tr>` : ''}
+        ${x.wreath_cents || x.wreath_flag ? `<tr><th>花圈 / 礼炮</th><td class="num">${x.wreath_flag ? '送了花圈' : ''}${x.wreath_cents ? ' ' + money(x.wreath_cents) : ''}<span class="muted">（不计入礼金）</span></td></tr>` : ''}
       </table>
-      <div class="inline-hint">回礼红包：${x.packet_count} 个${x.note ? ' · 备注：' + esc(x.note) : ''}</div>
+      <div class="inline-hint">回礼红包：${x.packet_count || '未回'}${x.packet_count ? ' 个' : ''}${x.note ? ' · 备注：' + esc(x.note) : ''}</div>
     `,
     foot: isWriter()
       ? `<button class="btn btn-block" data-edit>修改</button><button class="btn btn-danger btn-block" data-void>作废</button>`

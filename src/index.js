@@ -646,7 +646,8 @@ async function route(request, env, url) {
     const mode = b.amount_mode === 'total' ? 'total' : 'each';
     const sumMembers = members.reduce((s, x) => s + x.amount, 0);
     const total = mode === 'total' ? Math.max(0, Math.round(Number(b.total_cents) || 0)) : sumMembers;
-    const wreath = Math.max(0, Math.round(Number(b.wreath_cents) || 0));
+    const wmFlag = b.wreath_money_flag ? 1 : Number(b.wreath_cents) > 0 ? 1 : 0;
+    const wreath = wmFlag ? Math.max(0, Math.round(Number(b.wreath_cents) || 0)) : 0;
     const wreathFlag = b.wreath_flag ? 1 : 0;
     const wreathCount = wreathFlag ? Math.max(1, Math.min(999, Number(b.wreath_count) || 1)) : 0;
     if (total <= 0 && wreath <= 0) return bad('请填写礼金金额');
@@ -655,9 +656,9 @@ async function route(request, env, url) {
     const packets = Math.max(0, Math.min(999, Number(b.packet_count) || 0));
     const stmts = [
       env.DB.prepare(
-        `INSERT INTO gifts (id,case_id,entry_date,type,group_name,pay_method,packet_count,note,total_cents,wreath_cents,wreath_flag,wreath_count,amount_mode,status,created_by,created_at)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,'normal',?,?)`
-      ).bind(giftId, c.id, day, type, groupName, String(b.pay_method || 'cash'), packets, String(b.note || '').slice(0, 300), total, wreath, wreathFlag, wreathCount, mode, user.id, nowIso()),
+        `INSERT INTO gifts (id,case_id,entry_date,type,group_name,pay_method,packet_count,note,total_cents,wreath_cents,wreath_flag,wreath_count,wreath_money_flag,amount_mode,status,created_by,created_at)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,'normal',?,?)`
+      ).bind(giftId, c.id, day, type, groupName, String(b.pay_method || 'cash'), packets, String(b.note || '').slice(0, 300), total, wreath, wreathFlag, wreathCount, wmFlag, mode, user.id, nowIso()),
       ...members.map((x) =>
         env.DB.prepare('INSERT INTO gift_members (id,case_id,gift_id,name,amount_cents) VALUES (?,?,?,?,?)')
           .bind(crypto.randomUUID(), c.id, giftId, x.name || '（未署名）', x.amount)
@@ -683,7 +684,8 @@ async function route(request, env, url) {
     const mode = b.amount_mode === 'total' ? 'total' : b.amount_mode === 'each' ? 'each' : (g.amount_mode || 'each');
     const sumMembers = members.reduce((s, x) => s + x.amount, 0);
     const total = mode === 'total' ? Math.max(0, Math.round(Number(b.total_cents ?? g.total_cents) || 0)) : sumMembers;
-    const wreath = Math.max(0, Math.round(Number(b.wreath_cents ?? g.wreath_cents) || 0));
+    const wmFlag = (b.wreath_money_flag ?? g.wreath_money_flag) ? 1 : 0;
+    const wreath = wmFlag ? Math.max(0, Math.round(Number(b.wreath_cents ?? g.wreath_cents) || 0)) : 0;
     const wreathFlag = (b.wreath_flag ?? g.wreath_flag) ? 1 : 0;
     const wreathCount = wreathFlag ? Math.max(1, Math.min(999, Number(b.wreath_count ?? g.wreath_count) || 1)) : 0;
     if (total <= 0 && wreath <= 0) return bad('请填写礼金金额');
@@ -691,8 +693,8 @@ async function route(request, env, url) {
     await assertDayWritable(env, c.id, day);
     const stmts = [
       env.DB.prepare(
-        `UPDATE gifts SET entry_date=?, type=?, group_name=?, pay_method=?, packet_count=?, note=?, total_cents=?, wreath_cents=?, wreath_flag=?, wreath_count=?, amount_mode=? WHERE id=? AND case_id=?`
-      ).bind(day, b.type === 'group' ? 'group' : 'individual', String(b.group_name || ''), String(b.pay_method ?? g.pay_method), Math.max(0, Number(b.packet_count) || 0), String(b.note ?? g.note), total, wreath, wreathFlag, wreathCount, mode, id, c.id),
+        `UPDATE gifts SET entry_date=?, type=?, group_name=?, pay_method=?, packet_count=?, note=?, total_cents=?, wreath_cents=?, wreath_flag=?, wreath_count=?, wreath_money_flag=?, amount_mode=? WHERE id=? AND case_id=?`
+      ).bind(day, b.type === 'group' ? 'group' : 'individual', String(b.group_name || ''), String(b.pay_method ?? g.pay_method), Math.max(0, Number(b.packet_count) || 0), String(b.note ?? g.note), total, wreath, wreathFlag, wreathCount, wmFlag, mode, id, c.id),
       env.DB.prepare('DELETE FROM gift_members WHERE gift_id = ?').bind(id),
       ...members.map((x) =>
         env.DB.prepare('INSERT INTO gift_members (id,case_id,gift_id,name,amount_cents) VALUES (?,?,?,?,?)')

@@ -292,6 +292,7 @@ async function renderExport(silent) {
       <div class="btn-row">
         <button class="btn btn-primary" data-xls>导出 Excel</button>
         <button class="btn" data-pall>打印总结算单</button>
+        <button class="btn" data-pexp>打印支出采购</button>
         <button class="btn" data-pgift>打印礼单</button>
       </div>
       <div class="inline-hint">Excel 内含「支出明细」「收入明细」「每日汇总」「香烟台账」「香烟领用」，所有天数的数据各自合并在同一张表里。</div>
@@ -338,6 +339,7 @@ async function renderExport(silent) {
 
   $('[data-xls]').onclick = () => exportExcel().catch((e) => toast(e.message));
   $('[data-pall]').onclick = () => printSummary();
+  $('[data-pexp]').onclick = () => printExpenses();
   $('[data-pgift]').onclick = () => printGiftList();
   const ts = $('#thr-save');
   if (ts)

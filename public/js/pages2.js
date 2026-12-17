@@ -682,22 +682,54 @@ async function renderCigs(silent) {
   $$('[data-out]').forEach((b) => {
     b.onclick = () => {
       const it = items.find((x) => x.id === b.dataset.out);
+      const unit = (it && it.unit) || '包';
+      const left = it ? it.left : 0;
+      const wait = it ? it.waiting || 0 : 0;
+      const avail = Math.max(0, left - wait);   // 可领 = 剩余 - 待家属确认
       sheet({
         title: '领用 · ' + (it ? it.name : ''),
         body: `
           <div class="field"><label>领用人</label><input class="input" id="co-person" placeholder="如 甲"></div>
           <div class="grid2">
-            <div class="field"><label>数量（${esc((it && it.unit) || '包')}）</label><input class="input" id="co-qty" type="number" inputmode="decimal" placeholder="如 10"></div>
+            <div class="field"><label>数量（${esc(unit)}）</label><input class="input" id="co-qty" type="number" inputmode="decimal" placeholder="如 10"></div>
             <div class="field"><label>日期</label><input class="input" id="co-date" type="date" value="${todayStr()}"></div>
           </div>
           <div class="field"><label>用途</label><input class="input" id="co-purpose" placeholder="如 给客人抽 / 打牌的人 / 炒菜师傅"></div>
-          <div class="inline-hint">当前还剩 ${it ? it.left : '—'} ${esc((it && it.unit) || '包')}${
+          <div class="inline-hint" id="co-warn" style="display:none;color:#a02121;font-weight:600"></div>
+          <div class="inline-hint">当前还剩 <b>${left}</b> ${esc(unit)}${
+            wait ? `，其中 ${wait} ${esc(unit)} 待家属确认` : ''
+          } · 可领 <b style="color:#2f6b46">${avail}</b> ${esc(unit)}${
             cigAppr ? '<br><b style="color:#b8791f">已开启「香烟领取审批」：保存后要家属在手机上同意，同意后才从余量里扣。</b>' : ''
           }</div>`,
-        foot: `<button class="btn btn-block" data-c>取消</button><button class="btn btn-primary btn-block" data-s>保存</button>`,
+        foot: `<button class="btn btn-block" data-c>取消</button><button class="btn btn-primary btn-block" data-s ${avail <= 0 ? 'disabled' : ''}>保存</button>`,
         onMount: (el) => {
           el.querySelector('[data-c]').onclick = closeModal;
+          const qi = el.querySelector('#co-qty');
+          const warn = el.querySelector('#co-warn');
+          const sbtn = el.querySelector('[data-s]');
+          const check = () => {
+            const v = Number(qi.value) || 0;
+            if (avail <= 0) {
+              warn.style.display = 'block';
+              warn.textContent = `这种烟${wait ? '还有待确认的领用，' : ''}已经没有可领的了，请先入库`;
+              sbtn.disabled = true;
+              return false;
+            }
+            if (v > avail) {
+              warn.style.display = 'block';
+              warn.textContent = `数量不够：最多只能领 ${avail} ${unit}，你填了 ${v} ${unit}`;
+              sbtn.disabled = true;
+              return false;
+            }
+            warn.style.display = 'none';
+            sbtn.disabled = false;
+            return true;
+          };
+          qi.oninput = check;
+          qi.onchange = check;
+          check();
           el.querySelector('[data-s]').onclick = async () => {
+            if (!check()) return;
             try {
               const r = await api(`/api/cigs/${b.dataset.out}/logs`, {
                 method: 'POST',

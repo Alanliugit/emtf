@@ -445,10 +445,10 @@ async function route(request, env, url) {
        WHERE case_id = ? AND entry_date = ? ORDER BY created_at DESC LIMIT 200`
     ).bind(c.id, today).all();
     const todayGift = await env.DB.prepare(
-      `SELECT g.id, g.entry_date, g.type, g.group_name, g.total_cents, g.status, g.packet_count,
-              g.wreath_flag, g.wreath_count, g.wreath_cents,
-              (SELECT name FROM gift_members m WHERE m.gift_id = g.id LIMIT 1) AS first_name,
-              (SELECT COUNT(*) FROM gift_members m WHERE m.gift_id = g.id) AS member_count
+      `SELECT g.id, g.entry_date, g.type, g.group_name, g.total_cents, g.status, g.packet_count, g.pay_method,
+        g.wreath_flag, g.wreath_count, g.wreath_cents,
+        (SELECT name FROM gift_members m WHERE m.gift_id = g.id LIMIT 1) AS first_name,
+        (SELECT COUNT(*) FROM gift_members m WHERE m.gift_id = g.id) AS member_count
        FROM gifts g WHERE g.case_id = ? AND g.entry_date = ? ORDER BY g.created_at DESC LIMIT 200`
     ).bind(c.id, today).all();
     // 其它日期：只给按天的笔数与金额，点开再按日期拉明细

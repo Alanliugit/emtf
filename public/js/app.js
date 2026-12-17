@@ -8,12 +8,13 @@ const S = {
 };
 
 const NAV = [
-  { k: 'home', label: '总览', ico: '⌂' },
-  { k: 'expenses', label: '支出', ico: '−' },
-  { k: 'gifts', label: '收入', ico: '＋' },
-  { k: 'redpacket', label: '回礼红包', ico: '✉' },
-  { k: 'days', label: '每日核算', ico: '✓' },
-  { k: 'export', label: '导出与设置', ico: '⇩' },
+  { k: 'home', label: '总览', short: '总览', ico: '⌂' },
+  { k: 'expenses', label: '支出/采购', short: '支出', ico: '−' },
+  { k: 'gifts', label: '收入/礼金', short: '收入', ico: '＋' },
+  { k: 'redpacket', label: '回礼/红包', short: '红包', ico: '✉' },
+  { k: 'cigs', label: '香烟台账', short: '香烟', ico: '▤' },
+  { k: 'days', label: '每日核算', short: '核算', ico: '✓' },
+  { k: 'export', label: '导出与设置', short: '更多', ico: '⇩' },
 ];
 
 window.addEventListener('DOMContentLoaded', boot);
@@ -211,7 +212,7 @@ function shellHtml(inner, title) {
     .map((n) => {
       let dot = '';
       if (n.k === 'days' && S.todo.days > 0) dot = '<span style="position:absolute;transform:translate(14px,-4px);width:7px;height:7px;background:var(--accent);border-radius:50%"></span>';
-      return `<div class="tab ${S.route === n.k ? 'active' : ''}" data-nav="${n.k}"><span class="ico" style="position:relative">${n.ico}${dot}</span>${n.label.replace('导出与设置', '更多')}</div>`;
+      return `<div class="tab ${S.route === n.k ? 'active' : ''}" data-nav="${n.k}"><span class="ico" style="position:relative">${n.ico}${dot}</span>${n.short || n.label}</div>`;
     })
     .join('');
 
@@ -271,6 +272,7 @@ function render() {
     expenses: renderExpenses,
     gifts: renderGifts,
     redpacket: renderRedPacket,
+    cigs: renderCigs,
     days: renderDays,
     export: renderExport,
   };
@@ -284,6 +286,7 @@ async function refreshCurrent(silent = false) {
     expenses: renderExpenses,
     gifts: renderGifts,
     redpacket: renderRedPacket,
+    cigs: renderCigs,
     days: renderDays,
   };
   const fn = map[S.route];
@@ -351,14 +354,14 @@ async function renderHome(silent) {
     ${writerHtml}
     ${pendingHtml}
     <div class="stats">
-      <div class="stat income"><div class="k">礼金合计</div><div class="v">${money(st.income_cents)}</div><div class="d">${st.income_count} 笔随礼${st.income_wreath ? ' · 含炮火花圈 ' + money(st.income_wreath) : ''}</div></div>
-      <div class="stat expense"><div class="k">支出合计</div><div class="v">${money(st.expense_cents)}</div><div class="d">${st.expense_count} 笔采购</div></div>
+      <div class="stat income"><div class="k">礼金合计</div><div class="v">${money(st.income_cents)}</div><div class="d">${st.income_count} 笔随礼${st.wreath_count ? ' · 花圈 ' + st.wreath_count + ' 个' : ''}${st.income_wreath ? ' · 礼炮花圈 ' + money(st.income_wreath) + '（不计入）' : ''}</div></div>
+      <div class="stat expense"><div class="k">支出合计</div><div class="v">${money(st.expense_cents)}</div><div class="d">${st.expense_count} 笔${st.expense_rp ? ' · 含红包 ' + money(st.expense_rp) : ''}</div></div>
       <div class="stat balance"><div class="k">收支结余</div><div class="v">${money(st.net_balance)}</div><div class="d">礼金合计 − 支出合计</div></div>
       <div class="stat"><div class="k">微信礼金</div><div class="v">${money(st.income_online)}</div><div class="d">微信/转账收款${st.expense_online ? ' · 微信付出 ' + money(st.expense_online) : ''}</div></div>
     </div>
 
     <div class="card" style="margin-top:14px">
-      <div class="card-head"><h3>回礼红包</h3><a href="#/redpacket" data-nav="redpacket" class="muted">明细 →</a></div>
+      <div class="card-head"><h3>回礼/红包</h3><a href="#/redpacket" data-nav="redpacket" class="muted">明细 →</a></div>
       <div class="row" style="border:none;padding-top:0">
         <div class="grow">
           <div class="t">已发 ${st.packets_sent} / ${st.packets_total || '—'} 个</div>
@@ -367,6 +370,15 @@ async function renderHome(silent) {
         </div>
       </div>
     </div>
+
+    ${(d.cigarettes && d.cigarettes.length) ? `<div class="card">
+      <div class="card-head"><h3>香烟余量</h3><a href="#/cigs" data-nav="cigs" class="muted">台账 →</a></div>
+      <div class="list">
+        ${d.cigarettes.map((x) => `<div class="row"><div class="grow"><div class="t">${esc(x.name)}</div>
+          <div class="s">领走 ${x.used} ${esc(x.unit || '包')} · 合计 ${x.qty}</div></div>
+          <div class="amt" style="color:${x.left > 0 ? 'var(--ink)' : 'var(--ink-3)'}">${x.left} ${esc(x.unit || '包')}</div></div>`).join('')}
+      </div>
+    </div>` : ''}
 
     <div class="card">
       <div class="card-head"><h3>最近支出</h3><a href="#/expenses" data-nav="expenses" class="muted">全部 →</a></div>

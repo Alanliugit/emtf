@@ -24,7 +24,7 @@ async function exportExcel() {
     eSum += x.amount_cents;
     eAoa.push([
       eAoa.length, x.entry_date, '回礼红包（单独发放）',
-      `${x.name || ''}${x.purpose ? ' · ' + x.purpose : ''}`, x.count ? '个' : '', x.count || '', '',
+      `${x.name || ''}${x.purpose ? ' · ' + x.purpose : ''}`, '个', x.qty || 1, '',
       yuanNum(x.amount_cents), '', '现金', '无', '单独发红包', '正常',
     ]);
   });
@@ -35,7 +35,7 @@ async function exportExcel() {
   XLSX.utils.book_append_sheet(wb, ws1, '支出明细');
 
   /* 收入明细 */
-  const gAoa = [['序号', '日期', '类型', '单位/团体', '姓名', '礼金(元)', '礼炮花圈(元,另计)', '花圈', '支付方式', '金额方式', '回礼红包(个)', '备注', '状态']];
+  const gAoa = [['序号', '日期', '类型', '单位/团体', '姓名', '礼金(元)', '礼炮花圈(元,另计)', '花圈(个)', '支付方式', '金额方式', '回礼红包(个)', '备注', '状态']];
   let gSum = 0;
   let gWreath = 0;
   let gWreathN = 0;
@@ -44,7 +44,7 @@ async function exportExcel() {
     const ms = (g.members && g.members.length ? g.members : [{ name: '', amount_cents: g.total_cents }]);
     const isTotal = g.amount_mode === 'total';
     const wreath = g.wreath_cents || 0;
-    if (g.status === 'normal') { gSum += g.total_cents; gWreath += wreath; if (g.wreath_flag) gWreathN += 1; }
+    if (g.status === 'normal') { gSum += g.total_cents; gWreath += wreath; if (g.wreath_flag) gWreathN += (g.wreath_count || 1); }
     ms.forEach((m, k) => {
       idx += 1;
       const amt = isTotal ? (k === 0 ? yuanNum(g.total_cents) : '') : yuanNum(m.amount_cents);
@@ -52,7 +52,7 @@ async function exportExcel() {
         idx, g.entry_date, g.type === 'group' ? '单位/团体' : '个人',
         g.type === 'group' ? g.group_name : '', m.name, amt,
         k === 0 && wreath ? yuanNum(wreath) : '',
-        k === 0 && g.wreath_flag ? '是' : '',
+        k === 0 && g.wreath_flag ? (g.wreath_count || 1) : '',
         payLabel(g.pay_method), g.type === 'group' ? (isTotal ? '共金额' : '单金额') : '单人',
         k === 0 ? g.packet_count || 0 : '', k === 0 ? g.note || '' : '', statusLabel(g.status),
       ]);

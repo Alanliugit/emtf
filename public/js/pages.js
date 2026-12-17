@@ -115,8 +115,8 @@ async function openExpenseForm(exp, cb) {
           <span style="font-size:13px;color:var(--ink-2);font-weight:500;flex:1">物品明细</span>
           <button class="btn btn-sm" id="f-additem" type="button">＋ 加一行</button>
         </div>
-        <div style="display:grid;grid-template-columns:1.6fr .8fr .8fr 1fr 1fr auto;gap:6px;margin-bottom:4px;font-size:11px;color:var(--ink-3)">
-          <span>物品名称</span><span>单位</span><span>数量</span><span>单价</span><span>总价</span><span></span>
+        <div class="items-head">
+          <span>#</span><span>物品名称</span><span>单位</span><span>数量</span><span>单价</span><span>总价</span><span></span>
         </div>
         <div id="f-items"></div>
         <div class="card" style="box-shadow:none;background:var(--surface-2);padding:10px 14px;margin-top:6px">
@@ -164,13 +164,16 @@ async function openExpenseForm(exp, cb) {
         const box = el.querySelector('#f-items');
         box.innerHTML = rows
           .map(
-            (r, i) => `<div style="display:grid;grid-template-columns:1.6fr .8fr .8fr 1fr 1fr auto;gap:6px;margin-bottom:6px;align-items:center">
-            <input class="input" data-in="${i}" placeholder="物品，如 中华烟" value="${esc(r.name)}">
-            <input class="input" data-iu="${i}" placeholder="单位" value="${esc(r.unit)}">
-            <input class="input" data-iq="${i}" type="number" inputmode="decimal" step="0.01" placeholder="数量" value="${r.qty || ''}">
-            <input class="input" data-ip="${i}" type="number" inputmode="decimal" step="0.01" placeholder="单价" value="${r.price || ''}">
-            <input class="input" data-it="${i}" type="number" inputmode="decimal" step="0.01" placeholder="总价" value="${r.total || ''}">
-            ${rows.length > 1 ? `<button class="btn btn-sm" data-idel="${i}" style="min-width:38px">×</button>` : '<span></span>'}
+            (r, i) => `<div class="item-row">
+            <span class="row-no">${i + 1}</span>
+            <input class="input it-name" data-in="${i}" placeholder="物品，如 中华烟" value="${esc(r.name)}">
+            <div class="it-nums">
+              <label class="cell"><span class="cell-lbl">单位</span><input class="input" data-iu="${i}" placeholder="单位" value="${esc(r.unit)}"></label>
+              <label class="cell"><span class="cell-lbl">数量</span><input class="input" data-iq="${i}" type="number" inputmode="decimal" step="0.01" placeholder="数量" value="${r.qty || ''}"></label>
+              <label class="cell"><span class="cell-lbl">单价</span><input class="input" data-ip="${i}" type="number" inputmode="decimal" step="0.01" placeholder="单价" value="${r.price || ''}"></label>
+              <label class="cell"><span class="cell-lbl">总价</span><input class="input" data-it="${i}" type="number" inputmode="decimal" step="0.01" placeholder="总价" value="${r.total || ''}"></label>
+            </div>
+            ${rows.length > 1 ? `<button class="btn btn-sm it-del" data-idel="${i}">×</button>` : '<span class="it-del"></span>'}
           </div>`
           )
           .join('');
@@ -643,7 +646,8 @@ async function openGiftForm(g, cb) {
         const box = el.querySelector('#g-members');
         box.innerHTML = members
           .map(
-            (m, i) => `<div style="display:flex;gap:8px;margin-bottom:8px">
+            (m, i) => `<div style="display:flex;gap:8px;margin-bottom:8px;align-items:center">
+              <span class="row-no">${i + 1}</span>
               <input class="input" data-mn="${i}" placeholder="${isGroup ? '姓名' : '姓名，如 张三'}" value="${esc(m.name)}" style="flex:1.4">
               ${one ? '' : `<input class="input" data-ma="${i}" type="number" inputmode="decimal" placeholder="金额" value="${m.amount || ''}" style="flex:1">`}
               ${isGroup && members.length > 1 ? `<button class="btn btn-sm" data-mdel="${i}" style="min-width:44px">×</button>` : ''}

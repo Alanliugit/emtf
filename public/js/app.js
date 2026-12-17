@@ -8,6 +8,8 @@ const S = {
   foldOpen: { exp: false, gift: false },   // 总览「更早的支出/随礼」是否展开
   foldDays: { exp: [], gift: [] },         // 已点开的具体日期
   dayCache: {},                            // 'exp-2026-12-16' -> 明细，静默刷新不重复拉
+  q: { home: '', exp: '', gift: '' },       // 三处搜索框的关键词（切页保留）
+  searchData: null,                        // 总览搜索用的全量缓存
 };
 
 const NAV = [
@@ -45,6 +47,9 @@ async function boot() {
     if (!r.user) return renderLogin();
     S.me = r.user;
     S.caseInfo = r.case || null;
+    S.q = { home: '', exp: '', gift: '' };   // 每次启动清空搜索词
+    S.searchData = null;
+    S.cat = '全部';
     let rt = routeFromHash();
     if (!rt || rt === 'login') rt = S.me.role === 'admin' ? 'admin' : 'home';
     if (S.me.role === 'admin') rt = 'admin';
@@ -389,7 +394,73 @@ const bindFolds = () => {
   });
 };
 
+/* 总览：全局搜索（礼金 + 支出），点结果直接跳对应页并带关键词 */
+const bindSearch = () => {
+  const inp = $('#home-q');
+  const res = $('#home-res');
+  if (!inp || !res) return;
+  let timer = null;
+  const ensure = async () => {
+    if (S.searchData) return S.searchData;
+    const [e, g] = await Promise.all([api('/api/expenses'), api('/api/gifts')]);
+    S.searchData = { exp: e.items || [], gift: g.items || [] };
+    return S.searchData;
+  };
+  const run = async () => {
+    const kw = inp.value.trim();
+    S.q = S.q || {};
+    S.q.home = inp.value;
+    if (!kw) { res.innerHTML = ''; return; }
+    let data;
+    try {
+      data = await ensure();
+    } catch (e) {
+      res.innerHTML = `<div class="muted" style="font-size:12.5px;padding:6px 0">${esc(e.message)}</div>`;
+      return;
+    }
+    const exps = data.exp.filter((x) => [x.item_name, x.buyer, x.note, x.category, x.entry_date].some((t) => (t || '').includes(kw)));
+    const gifts = data.gift.filter((x) =>
+      [x.group_name, (x.members || []).map((m) => m.name).join('、'), x.note, x.entry_date].some((t) => (t || '').includes(kw))
+    );
+    const sumOf = (arr) => arr.filter((x) => x.status === 'normal').reduce((s2, x) => s2 + x.total_cents, 0);
+    const row = (x, kind) => `<div class="row sr-row" data-srkind="${kind}" data-srkw="${esc(kw)}">
+        <div class="grow"><div class="t">${esc(
+          kind === 'exp' ? x.item_name : x.type === 'group' ? x.group_name : (x.members || []).map((m) => m.name).join('、') || '—'
+        )}</div>
+        <div class="s">${esc(x.entry_date)}${kind === 'exp' ? ' · ' + esc(x.category || '其他') + (x.buyer ? ' · ' + esc(x.buyer) : '') : ' · ' + payLabel(x.pay_method)}</div></div>
+        <div class="amt ${kind === 'exp' ? 'out' : 'in'}">${money(x.total_cents)}</div>
+      </div>`;
+    res.innerHTML = `
+      <div class="sr-block">
+        <div class="sr-head">礼金 · ${gifts.length} 笔<span class="muted">合计 ${money(sumOf(gifts))}</span></div>
+        ${gifts.slice(0, 6).map((x) => row(x, 'gift')).join('') || '<div class="muted" style="font-size:12.5px;padding:6px 0">没有匹配的礼金</div>'}
+        ${gifts.length > 6 ? `<div class="sr-more" data-srmore="gift">在收入/礼金里看全部 ${gifts.length} 笔 →</div>` : ''}
+      </div>
+      <div class="sr-block">
+        <div class="sr-head">支出 · ${exps.length} 笔<span class="muted">合计 ${money(sumOf(exps))}</span></div>
+        ${exps.slice(0, 6).map((x) => row(x, 'exp')).join('') || '<div class="muted" style="font-size:12.5px;padding:6px 0">没有匹配的支出</div>'}
+        ${exps.length > 6 ? `<div class="sr-more" data-srmore="exp">在支出/采购里看全部 ${exps.length} 笔 →</div>` : ''}
+      </div>`;
+    $$('[data-srkind], [data-srmore]', res).forEach((el) => {
+      el.onclick = () => {
+        const kind = el.dataset.srkind || el.dataset.srmore;
+        if (kind === 'gift') { S.q.gift = kw; S.giftWreathOnly = false; }
+        else S.q.exp = kw;
+        location.hash = '#/' + (kind === 'gift' ? 'gifts' : 'expenses');
+        S.route = kind === 'gift' ? 'gifts' : 'expenses';
+        render();
+      };
+    });
+  };
+  inp.oninput = () => {
+    clearTimeout(timer);
+    timer = setTimeout(run, 260);
+  };
+  if (S.q && S.q.home) run();
+};
+
 async function renderHome(silent) {
+  if (!silent) S.searchData = null;
   let content = $('#content');
   if (!silent || !content) {
     $('#app').innerHTML = shellHtml('<div class="empty">加载中…</div>', '总览');
@@ -445,6 +516,10 @@ async function renderHome(silent) {
       : '';
 
   content.innerHTML = `
+    <div class="card search-card">
+      <input class="input" id="home-q" placeholder="搜礼金 / 支出：姓名、单位、物品、采购人" value="${esc((S.q && S.q.home) || '')}">
+      <div id="home-res"></div>
+    </div>
     ${todoHtml}
     ${writerHtml}
     ${pendingHtml}
@@ -523,6 +598,7 @@ async function renderHome(silent) {
 
   bindShell();
   bindFolds();
+  bindSearch();
   $$('[data-goday]').forEach((b) => (b.onclick = () => { location.hash = '#/days'; S.route = 'days'; render(); }));
   $$('[data-goappr]').forEach((b) => (b.onclick = () => openApprovals()));
   $$('[data-go]').forEach((el) => (el.onclick = () => {

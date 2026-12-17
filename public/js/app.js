@@ -356,27 +356,36 @@ async function renderHome(silent) {
     ${pendingHtml}
     <div class="stats">
       <div class="stat income"><div class="k">礼金合计</div><div class="v">${money(st.income_cents)}</div><div class="d">现金 ${money(st.income_cash)} · 微信 ${money(st.income_online)}</div></div>
-      <div class="stat expense"><div class="k">支出合计</div><div class="v">${money(st.expense_cents)}</div><div class="d">${st.expense_count} 笔${st.expense_rp ? ' · 含红包 ' + money(st.expense_rp) : ''}</div></div>
+      <div class="stat expense"><div class="k">支出合计</div><div class="v">${money(st.expense_cents)}</div><div class="d">含已发回礼红包 ${st.packets_sent} 个${st.expense_rp ? '（' + money(st.expense_rp) + '）' : ''}</div></div>
       <div class="stat balance"><div class="k">收支结余</div><div class="v">${money(st.net_balance)}</div><div class="d">礼金合计 − 支出合计</div></div>
-      <div class="stat" data-go="redpacket" style="cursor:pointer"><div class="k">回礼/红包</div><div class="v">${st.packets_sent} <span style="font-size:14px;color:var(--ink-3);font-weight:400">/ ${st.packets_total || '—'} 个</span></div><div class="d">${st.rp_unit_cents ? `单个 ${money(st.rp_unit_cents)} · 剩余 ${Math.max(0, (st.packets_total || 0) - st.packets_sent)} 个` : '尚未设置红包金额'}</div></div>
+      <div class="stat" data-go="redpacket" style="cursor:pointer">
+        <div class="k">回礼/红包</div>
+        <div style="display:flex;align-items:baseline;gap:6px;flex-wrap:wrap">
+          <span class="v" style="color:var(--accent)">${st.packets_sent}</span>
+          <span style="font-size:13px;color:var(--ink-3)">已发</span>
+          <span class="v" style="color:var(--green)">${Math.max(0, (st.packets_total || 0) - st.packets_sent)}</span>
+          <span style="font-size:13px;color:var(--ink-3)">剩余</span>
+        </div>
+        <div class="d">共 ${st.packets_total || '—'} 个${st.rp_unit_cents ? ' · 单个 ' + money(st.rp_unit_cents) : ''}</div>
+        <div class="bar" style="margin-top:6px"><i style="width:${st.packets_total ? Math.min(100, (st.packets_sent / st.packets_total) * 100) : 0}%"></i></div>
+      </div>
     </div>
 
     <div class="card" style="margin-top:14px;cursor:pointer" data-go="wreath">
-      <div class="card-head"><h3>花圈</h3><span class="muted">看名单 →</span></div>
+      <div class="card-head"><h3>花圈 <span class="num-hl">${st.wreath_count || 0}</span> 个</h3><span class="muted">看名单 →</span></div>
       <div class="row" style="border:none;padding-top:0">
         <div class="grow">
-          <div class="t" style="font-size:20px">${st.wreath_count || 0} <span class="muted" style="font-size:13px">个</span></div>
           <div class="s">${st.wreath_people || 0} 人送花圈${st.income_wreath ? ` · 礼炮花圈 <span class="hl-wreath">${money(st.income_wreath)} 不计现金</span>` : ''}</div>
         </div>
       </div>
     </div>
 
     ${(d.cigarettes && d.cigarettes.length) ? `<div class="card">
-      <div class="card-head"><h3>香烟余量</h3><a href="#/cigs" data-nav="cigs" class="muted">台账 →</a></div>
+      <div class="card-head"><h3>香烟余量 <span class="num-hl green">${d.cigarettes.reduce((s2, x) => s2 + (x.left || 0), 0)}</span> 包</h3><a href="#/cigs" data-nav="cigs" class="muted">台账 →</a></div>
       <div class="list">
         ${d.cigarettes.map((x) => `<div class="row"><div class="grow"><div class="t">${esc(x.name)}</div>
           <div class="s">领走 ${x.used} ${esc(x.unit || '包')} · 合计 ${x.qty}</div></div>
-          <div class="amt" style="color:${x.left > 0 ? 'var(--ink)' : 'var(--ink-3)'}">${x.left} ${esc(x.unit || '包')}</div></div>`).join('')}
+          <div class="muted" style="white-space:nowrap">余 ${x.left} ${esc(x.unit || '包')}</div></div>`).join('')}
       </div>
     </div>` : ''}
 

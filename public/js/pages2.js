@@ -28,7 +28,7 @@ async function renderRedPacket(silent) {
         <div style="margin-left:auto;text-align:right" class="muted">剩余 <b style="color:var(--ink);font-size:16px">${d.packets_total ? left : '—'}</b> 个</div>
       </div>
       <div class="bar"><i style="width:${pct}%"></i></div>
-      <div class="muted">随礼回礼 ${d.packets_from_gifts} 个 + 单独发放 ${d.packets_extra} 个${
+      <div class="muted">随礼回礼 ${d.packets_from_gifts} 个 + 单独发放 ${d.packets_extra} 个${d.packets_extra_money ? '（' + money(d.packets_extra_money) + '）' : ''}${
         over ? ' · <span style="color:#a02121">已超出预算</span>' : ''
       }</div>
       <div class="inline-hint">单个红包 ${d.rp_unit_cents ? money(d.rp_unit_cents) : '—'} · 预算总额 ${d.rp_total_cents ? money(d.rp_total_cents) : '—'}
@@ -56,14 +56,15 @@ async function renderRedPacket(silent) {
           d.items.length
             ? d.items
                 .map(
-                  (x) => `<div class="row"><div class="grow"><div class="t">发放 ${x.count} 个</div>
-                <div class="s">${esc(x.entry_date)}${x.note ? ' · ' + esc(x.note) : ''}</div></div>
+                  (x) => `<div class="row"><div class="grow"><div class="t">${esc(x.name || '未署名')}${x.amount_cents ? ` <span class="tag">${money(x.amount_cents)}</span>` : ''}${x.count ? ` <span class="tag">${x.count} 个</span>` : ''}</div>
+                <div class="s">${esc(x.entry_date)}${x.purpose ? ' · ' + esc(x.purpose) : x.note ? ' · ' + esc(x.note) : ''}</div></div>
                 ${isWriter() ? `<button class="btn btn-sm" data-delrp="${x.id}">删除</button>` : ''}</div>`
                 )
                 .join('')
-            : '<div class="empty" style="padding:26px">还没有单独发放记录<br><span class="muted">（给帮忙的邻居、司机等，与随礼无关的红包记这里）</span></div>'
+            : '<div class="empty" style="padding:26px">还没有单独发放记录<br><span class="muted">（给帮忙的邻居、司机、厨师等，与随礼无关的红包记这里）</span></div>'
         }
       </div>
+      <div class="inline-hint">单独发放的金额会<b>立即计入支出合计</b>，个数按「金额 ÷ 单个红包金额」自动折算。</div>
     </div>
     <div style="height:10px"></div>`;
 
@@ -99,8 +100,11 @@ async function renderRedPacket(silent) {
         title: '登记单独发放',
         body: `
           <div class="field"><label>日期</label><input class="input" id="rd-date" type="date" value="${todayStr()}"></div>
-          <div class="field"><label>发放个数</label><input class="input" id="rd-count" type="number" inputmode="numeric" value="1"></div>
-          <div class="field"><label>说明</label><input class="input" id="rd-note" placeholder="如 给帮忙的邻居 8 人"></div>`,
+          <div class="field"><label>姓名</label><input class="input" id="rd-name" placeholder="谁领的红包，如 王师傅"></div>
+          <div class="field"><label>红包金额（元）</label><input class="input" id="rd-amount" type="number" inputmode="decimal" placeholder="如 200">
+            <div class="inline-hint">${d.rp_unit_cents ? `按单个 ${money(d.rp_unit_cents)} 折算，会自动算个数` : '还没设置单个红包金额，个数需要自己填'}</div>
+          </div>
+          <div class="field"><label>用途</label><input class="input" id="rd-purpose" placeholder="如 炒菜师傅 / 司机 / 抬棺"></div>`,
         foot: `<button class="btn btn-block" data-c>取消</button><button class="btn btn-primary btn-block" data-s>保存</button>`,
         onMount: (el) => {
           el.querySelector('[data-c]').onclick = closeModal;
@@ -108,7 +112,12 @@ async function renderRedPacket(silent) {
             try {
               await api('/api/rp/distributions', {
                 method: 'POST',
-                body: { entry_date: el.querySelector('#rd-date').value, count: Number(el.querySelector('#rd-count').value) || 0, note: el.querySelector('#rd-note').value },
+                body: {
+                  entry_date: el.querySelector('#rd-date').value,
+                  name: el.querySelector('#rd-name').value.trim(),
+                  amount_cents: Math.round((Number(el.querySelector('#rd-amount').value) || 0) * 100),
+                  purpose: el.querySelector('#rd-purpose').value.trim(),
+                },
               });
               closeModal();
               toast('已登记');
@@ -164,7 +173,7 @@ async function renderDays(silent) {
                   <span style="margin-left:auto">收 <b style="color:var(--green)">${money(x.income)}</b> · 支 <b style="color:var(--accent)">${money(x.expense)}</b></span>
                 </div>
                 <div class="muted" style="display:flex;gap:16px;flex-wrap:wrap">
-                  ${x.wreath ? `<span>含炮火花圈 ${money(x.wreath)}</span>` : ''}
+                  ${x.wreath ? `<span>礼炮花圈 ${money(x.wreath)}</span>` : ''}
                   <span>当日结余 ${money(x.cash_balance)}</span>
                   <span>回礼 ${x.packets + x.extra_packets} 个</span>
                   ${x.confirmed_at ? `<span>确认于 ${localTime(x.confirmed_at)}</span>` : ''}
@@ -328,7 +337,7 @@ async function renderExport(silent) {
         <button class="btn" data-pall>打印总结算单</button>
         <button class="btn" data-pgift>打印礼单</button>
       </div>
-      <div class="inline-hint">Excel 内含「支出明细」「收入明细」「每日汇总」三张表，所有天数的数据各自合并在同一张表里。</div>
+      <div class="inline-hint">Excel 内含「支出明细」「收入明细」「每日汇总」「香烟台账」「香烟领用」，所有天数的数据各自合并在同一张表里。</div>
     </div>
 
     ${
@@ -582,4 +591,145 @@ async function renderAdmin(silent) {
       toast(e.message);
     }
   }));
+}
+
+/* ---------- 香烟台账 ---------- */
+async function renderCigs(silent) {
+  if (!silent) await viewShell('香烟台账');
+  const content = $('#content');
+  if (!content) return;
+  let d;
+  try {
+    d = await api('/api/cigs');
+  } catch (e) {
+    return toast(e.message);
+  }
+  const items = d.items || [];
+  const logs = d.logs || [];
+  const totalLeft = items.reduce((s, x) => s + (x.left || 0), 0);
+
+  content.innerHTML = `
+    <div class="card">
+      <div class="card-head"><h3>库存概览</h3>${isWriter() ? '<button class="btn btn-sm" data-addcig>＋ 入库</button>' : ''}</div>
+      <div class="muted">合计还剩 <b style="color:var(--ink);font-size:16px">${totalLeft}</b> 包</div>
+      <div class="list" style="margin-top:8px">
+        ${
+          items.length
+            ? items
+                .map(
+                  (x) => `<div class="row" style="padding-left:0;padding-right:0">
+              <div class="grow"><div class="t">${esc(x.name)}</div>
+                <div class="s">入库 ${x.qty} ${esc(x.unit || '包')} · 已领 ${x.used} ${esc(x.unit || '包')}${x.entry_date ? ' · ' + esc(x.entry_date) : ''}</div>
+                <div class="bar" style="margin-top:6px"><i style="width:${x.qty ? Math.min(100, (x.used / x.qty) * 100) : 0}%"></i></div>
+              </div>
+              <div style="text-align:right">
+                <div class="amt" style="font-size:17px">${x.left} <span class="muted" style="font-size:12px">${esc(x.unit || '包')}</span></div>
+                ${isWriter() ? `<button class="btn btn-sm" data-out="${x.id}" style="margin-top:6px">领用</button>` : ''}
+              </div>
+            </div>`
+                )
+                .join('')
+            : '<div class="empty" style="padding:26px">还没有入库记录<br><span class="muted">先把买回来的烟登记进来，比如 1000 包芙蓉王</span></div>'
+        }
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><h3>领用记录</h3><span class="muted">${logs.length} 条</span></div>
+      <div class="list">
+        ${
+          logs.length
+            ? logs
+                .map(
+                  (x) => `<div class="row"><div class="grow"><div class="t">${esc(x.person || '未记姓名')} 领走 ${x.qty} ${esc(x.cig_unit || '包')} ${esc(x.cig_name)}</div>
+              <div class="s">${esc(x.entry_date)}${x.purpose ? ' · ' + esc(x.purpose) : ''}</div></div></div>`
+                )
+                .join('')
+            : '<div class="empty" style="padding:26px">还没有领用记录</div>'
+        }
+      </div>
+    </div>
+    <div style="height:10px"></div>`;
+
+  const addcig = $('[data-addcig]');
+  if (addcig)
+    addcig.onclick = () => {
+      sheet({
+        title: '香烟入库',
+        body: `
+          <div class="field"><label>品牌</label><input class="input" id="cg-name" placeholder="如 芙蓉王 / 中华"></div>
+          <div class="grid2">
+            <div class="field"><label>数量</label><input class="input" id="cg-qty" type="number" inputmode="decimal" placeholder="如 1000"></div>
+            <div class="field"><label>单位</label><input class="input" id="cg-unit" value="包"></div>
+          </div>
+          <div class="grid2">
+            <div class="field"><label>入库日期</label><input class="input" id="cg-date" type="date" value="${todayStr()}"></div>
+            <div class="field"><label>金额（元，可留空）</label><input class="input" id="cg-amount" type="number" inputmode="decimal" placeholder="填了就自动记一笔支出"></div>
+          </div>
+          <div class="field"><label>采购人</label><input class="input" id="cg-buyer" placeholder="选填"></div>`,
+        foot: `<button class="btn btn-block" data-c>取消</button><button class="btn btn-primary btn-block" data-s>保存</button>`,
+        onMount: (el) => {
+          el.querySelector('[data-c]').onclick = closeModal;
+          el.querySelector('[data-s]').onclick = async () => {
+            try {
+              await api('/api/cigs', {
+                method: 'POST',
+                body: {
+                  name: el.querySelector('#cg-name').value.trim(),
+                  qty: Number(el.querySelector('#cg-qty').value) || 0,
+                  unit: el.querySelector('#cg-unit').value.trim() || '包',
+                  entry_date: el.querySelector('#cg-date').value,
+                  amount_cents: Math.round((Number(el.querySelector('#cg-amount').value) || 0) * 100),
+                  buyer: el.querySelector('#cg-buyer').value.trim(),
+                },
+              });
+              closeModal();
+              toast('已入库');
+              renderCigs();
+            } catch (e) {
+              toast(e.message);
+            }
+          };
+        },
+      });
+    };
+
+  $$('[data-out]').forEach((b) => {
+    b.onclick = () => {
+      const it = items.find((x) => x.id === b.dataset.out);
+      sheet({
+        title: '领用 · ' + (it ? it.name : ''),
+        body: `
+          <div class="field"><label>领用人</label><input class="input" id="co-person" placeholder="如 甲"></div>
+          <div class="grid2">
+            <div class="field"><label>数量（${esc((it && it.unit) || '包')}）</label><input class="input" id="co-qty" type="number" inputmode="decimal" placeholder="如 10"></div>
+            <div class="field"><label>日期</label><input class="input" id="co-date" type="date" value="${todayStr()}"></div>
+          </div>
+          <div class="field"><label>用途</label><input class="input" id="co-purpose" placeholder="如 给客人抽 / 打牌的人 / 炒菜师傅"></div>
+          <div class="inline-hint">当前还剩 ${it ? it.left : '—'} ${esc((it && it.unit) || '包')}</div>`,
+        foot: `<button class="btn btn-block" data-c>取消</button><button class="btn btn-primary btn-block" data-s>保存</button>`,
+        onMount: (el) => {
+          el.querySelector('[data-c]').onclick = closeModal;
+          el.querySelector('[data-s]').onclick = async () => {
+            try {
+              await api(`/api/cigs/${b.dataset.out}/logs`, {
+                method: 'POST',
+                body: {
+                  person: el.querySelector('#co-person').value.trim(),
+                  qty: Number(el.querySelector('#co-qty').value) || 0,
+                  entry_date: el.querySelector('#co-date').value,
+                  purpose: el.querySelector('#co-purpose').value.trim(),
+                },
+              });
+              closeModal();
+              toast('已登记领用');
+              renderCigs();
+            } catch (e) {
+              toast(e.message);
+            }
+          };
+        },
+      });
+    };
+  });
 }

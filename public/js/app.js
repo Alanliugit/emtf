@@ -5,6 +5,9 @@ const S = {
   route: 'login',
   todo: { days: 0, approvals: 0 },
   tick: null,
+  foldOpen: { exp: false, gift: false },   // 总览「更早的支出/随礼」是否展开
+  foldDays: { exp: [], gift: [] },         // 已点开的具体日期
+  dayCache: {},                            // 'exp-2026-12-16' -> 明细，静默刷新不重复拉
 };
 
 const NAV = [
@@ -295,6 +298,97 @@ async function refreshCurrent(silent = false) {
 }
 
 /* ---------- 总览 ---------- */
+/* 总览：今日明细 + 更早日期折叠（点日期再拉当天明细） */
+function foldBlock(kind, title, days) {
+  if (!days.length) return '';
+  const open = !!S.foldOpen[kind];
+  return `<div class="fold">
+    <div class="fold-head" data-fold="${kind}">
+      <span>${title} · ${days.length} 天</span><span class="chev">${open ? '▴' : '▾'}</span>
+    </div>
+    <div class="fold-body" data-foldbody="${kind}" ${open ? '' : 'hidden'}>
+      ${days
+        .map((x) => {
+          const shown = (S.foldDays[kind] || []).includes(x.day);
+          const cached = S.dayCache[`${kind}-${x.day}`];
+          return `<div class="fold-day" data-day="${x.day}" data-kind="${kind}">
+            <span>${shortDate(x.day)}</span><span class="muted">${x.cnt} 笔 · ${money(x.sum_cents || 0)}</span><span class="chev">${shown ? '▾' : '▸'}</span>
+          </div>
+          <div class="day-detail" data-detail="${kind}-${x.day}" ${shown ? '' : 'hidden'}>${shown ? detailHtml(kind, cached) : ''}</div>`;
+        })
+        .join('')}
+    </div>
+  </div>`;
+}
+
+function detailHtml(kind, items) {
+  if (items === undefined) return '<div class="muted" style="font-size:12px;padding:6px 0">加载中…</div>';
+  if (!items.length) return '<div class="muted" style="font-size:12px;padding:6px 0">这天没有记录</div>';
+  return items
+    .map(
+      (x, i) => `<div class="row"><span class="row-no">${i + 1}</span><div class="grow">
+        <div class="t">${esc(
+          kind === 'exp' ? x.item_name : x.type === 'group' ? x.group_name : (x.members || []).map((m) => m.name).join('、') || '—'
+        )}</div>
+        <div class="s">${esc(x.entry_date)}</div></div>
+        <div class="amt ${kind === 'exp' ? 'out' : 'in'}">${money(x.total_cents)}</div></div>`
+    )
+    .join('');
+}
+
+async function loadDay(kind, day, box) {
+  const key = `${kind}-${day}`;
+  try {
+    const r = await api(`/api/${kind === 'exp' ? 'expenses' : 'gifts'}?from=${day}&to=${day}`);
+    const items = (r.items || []).filter((x) => x.status !== 'void');
+    S.dayCache[key] = items;
+    if (box && !box.hidden) box.innerHTML = detailHtml(kind, items);
+  } catch (e) {
+    if (box && !box.hidden) box.innerHTML = `<div class="muted" style="font-size:12px;padding:6px 0">${esc(e.message)}</div>`;
+  }
+}
+
+const bindFolds = () => {
+  $$('[data-fold]').forEach((h) => {
+    h.onclick = () => {
+      const kind = h.dataset.fold;
+      const b = $(`[data-foldbody="${kind}"]`);
+      if (!b) return;
+      S.foldOpen[kind] = b.hidden;
+      b.hidden = !b.hidden;
+      const c = h.querySelector('.chev');
+      if (c) c.textContent = b.hidden ? '▾' : '▴';
+      // 展开后自动补拉已记住的日期
+      if (!b.hidden)
+        (S.foldDays[kind] || []).forEach((day) => {
+          const box = $(`[data-detail="${kind}-${day}"]`);
+          if (box && !box.hidden && S.dayCache[`${kind}-${day}`] === undefined) loadDay(kind, day, box);
+        });
+    };
+  });
+  $$('.fold-day').forEach((el) => {
+    el.onclick = () => {
+      const kind = el.dataset.kind;
+      const day = el.dataset.day;
+      const box = $(`[data-detail="${kind}-${day}"]`);
+      const chev = el.querySelector('.chev');
+      if (!box) return;
+      const list = S.foldDays[kind] || (S.foldDays[kind] = []);
+      if (box.hidden) {
+        box.hidden = false;
+        if (chev) chev.textContent = '▾';
+        if (!list.includes(day)) list.push(day);
+        box.innerHTML = detailHtml(kind, S.dayCache[`${kind}-${day}`]);
+        if (S.dayCache[`${kind}-${day}`] === undefined) loadDay(kind, day, box);
+      } else {
+        box.hidden = true;
+        if (chev) chev.textContent = '▸';
+        S.foldDays[kind] = list.filter((d) => d !== day);
+      }
+    };
+  });
+};
+
 async function renderHome(silent) {
   let content = $('#content');
   if (!silent || !content) {
@@ -387,43 +481,48 @@ async function renderHome(silent) {
     </div>
 
     <div class="card">
-      <div class="card-head"><h3>最近支出</h3><a href="#/expenses" data-nav="expenses" class="muted">全部 →</a></div>
-      <div class="list">
+      <div class="card-head"><h3>今日支出</h3><a href="#/expenses" data-nav="expenses" class="muted">全部 →</a></div>
+      <div class="day-sub">${shortDate(d.today)} · ${(d.today_expenses || []).length} 笔 · ${money((d.today_expenses || []).reduce((s2, x) => s2 + (x.status === 'normal' ? x.total_cents : 0), 0))}</div>
+      <div class="list scroll-y">
         ${
-          d.recent_expenses.length
-            ? d.recent_expenses
+          (d.today_expenses || []).length
+            ? d.today_expenses
                 .map(
-                  (x) => `<div class="row"><div class="grow"><div class="t">${esc(x.item_name)}</div>
-                <div class="s">${esc(x.entry_date)}${x.buyer ? ' · ' + esc(x.buyer) : ''} ${x.status === 'pending' ? '<span class="tag pending">待审批</span>' : ''}</div></div>
+                  (x, i) => `<div class="row"><span class="row-no">${i + 1}</span><div class="grow"><div class="t">${esc(x.item_name)}</div>
+                <div class="s">${x.buyer ? esc(x.buyer) : '未填采购人'}${x.status === 'pending' ? ' <span class="tag pending">待审批</span>' : ''}${x.status === 'void' ? ' <span class="tag void">作废</span>' : ''}</div></div>
                 <div class="amt out">${money(x.total_cents)}</div></div>`
                 )
                 .join('')
-            : `<div class="empty" style="padding:24px"><div class="big">－</div>还没有支出记录</div>`
+            : `<div class="empty" style="padding:22px"><div class="big">－</div>今天还没有支出</div>`
         }
       </div>
+      ${foldBlock('exp', '更早的支出', d.older_expense_days || [])}
     </div>
 
     <div class="card">
-      <div class="card-head"><h3>最近随礼</h3><a href="#/gifts" data-nav="gifts" class="muted">全部 →</a></div>
-      <div class="list">
+      <div class="card-head"><h3>今日随礼</h3><a href="#/gifts" data-nav="gifts" class="muted">全部 →</a></div>
+      <div class="day-sub">${shortDate(d.today)} · ${(d.today_gifts || []).length} 笔 · ${money((d.today_gifts || []).reduce((s2, x) => s2 + (x.status === 'normal' ? x.total_cents : 0), 0))}</div>
+      <div class="list scroll-y">
         ${
-          d.recent_gifts.length
-            ? d.recent_gifts
+          (d.today_gifts || []).length
+            ? d.today_gifts
                 .map(
-                  (x) => `<div class="row"><div class="grow"><div class="t">${esc(
+                  (x, i) => `<div class="row"><span class="row-no">${i + 1}</span><div class="grow"><div class="t">${esc(
                     x.type === 'group' ? x.group_name : x.first_name || '—'
                   )}${x.type === 'group' ? ` <span class="tag">${x.member_count}人</span>` : ''}</div>
-                <div class="s">${esc(x.entry_date)}</div></div>
+                <div class="s">${payLabel(x.pay_method)}${x.packet_count ? ' · 回礼红包 ' + x.packet_count + ' 个' : ''}${x.wreath_cents ? ' · <span class="hl-wreath">礼炮花圈 ' + money(x.wreath_cents) + ' 不计现金</span>' : ''}</div></div>
                 <div class="amt in">${money(x.total_cents)}</div></div>`
                 )
                 .join('')
-            : `<div class="empty" style="padding:24px"><div class="big">＋</div>还没有随礼记录</div>`
+            : `<div class="empty" style="padding:22px"><div class="big">＋</div>今天还没有随礼</div>`
         }
       </div>
+      ${foldBlock('gift', '更早的随礼', d.older_gift_days || [])}
     </div>
     <div style="height:10px"></div>`;
 
   bindShell();
+  bindFolds();
   $$('[data-goday]').forEach((b) => (b.onclick = () => { location.hash = '#/days'; S.route = 'days'; render(); }));
   $$('[data-goappr]').forEach((b) => (b.onclick = () => openApprovals()));
   $$('[data-go]').forEach((el) => (el.onclick = () => {

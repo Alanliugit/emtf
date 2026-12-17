@@ -107,7 +107,7 @@ function renderLogin() {
     }
   };
   $('#lg-btn').onclick = go;
- $('#lg-pw').onkeydown = (e) => {
+  $('#lg-pw').onkeydown = (e) => {
     if (e.key !== 'Enter') return;
     e.preventDefault();
     go();
@@ -351,10 +351,10 @@ async function renderHome(silent) {
     ${writerHtml}
     ${pendingHtml}
     <div class="stats">
-      <div class="stat income"><div class="k">收入合计</div><div class="v">${money(st.income_cents)}</div><div class="d">${st.income_count} 笔随礼</div></div>
+      <div class="stat income"><div class="k">礼金合计</div><div class="v">${money(st.income_cents)}</div><div class="d">${st.income_count} 笔随礼${st.income_wreath ? ' · 含炮火花圈 ' + money(st.income_wreath) : ''}</div></div>
       <div class="stat expense"><div class="k">支出合计</div><div class="v">${money(st.expense_cents)}</div><div class="d">${st.expense_count} 笔采购</div></div>
-      <div class="stat balance"><div class="k">现金结余</div><div class="v">${money(st.cash_balance)}</div><div class="d">现金收 ${money(st.income_cash)} − 支 ${money(st.expense_cash)}</div></div>
-      <div class="stat"><div class="k">线上结余（微信等）</div><div class="v">${money(st.online_balance)}</div><div class="d">收 ${money(st.income_online)} · 支 ${money(st.expense_online)}</div></div>
+      <div class="stat balance"><div class="k">收支结余</div><div class="v">${money(st.net_balance)}</div><div class="d">礼金合计 − 支出合计</div></div>
+      <div class="stat"><div class="k">微信礼金</div><div class="v">${money(st.income_online)}</div><div class="d">微信/转账收款${st.expense_online ? ' · 微信付出 ' + money(st.expense_online) : ''}</div></div>
     </div>
 
     <div class="card" style="margin-top:14px">

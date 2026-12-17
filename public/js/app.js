@@ -171,7 +171,7 @@ function showAccountCard(r) {
     .join('');
   sheet({
     title: '开通成功 · 请保存账号',
-    body: `<div class="notice">案件码 <b>${esc(r.case_code)}</b> · ${esc(r.deceased_name)}<br>账号可截图或抄下来，密码与账号相同，登录后可各自修改（如需要）。</div>${rows}
+    body: `<div class="notice">事件码 <b>${esc(r.case_code)}</b> · ${esc(r.deceased_name)}<br>账号可截图或抄下来，密码与账号相同，登录后可各自修改（如需要）。</div>${rows}
       <div class="inline-hint">家属账号可在多台设备同时登录，方便家人一起看账。</div>`,
     foot: `<button class="btn btn-block" data-copy>复制全部</button><button class="btn btn-primary btn-block" data-go>去登录</button>`,
     onMount: (el) => {

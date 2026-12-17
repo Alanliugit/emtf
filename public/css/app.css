@@ -156,6 +156,23 @@ textarea.input { min-height: 74px; resize: vertical; line-height: 1.5; }
 /* 卡片标题里的醒目数字（花圈、香烟等） */
 .num-hl { font-size: 22px; font-weight: 700; color: var(--accent); font-variant-numeric: tabular-nums; padding: 0 2px; }
 .num-hl.green { color: var(--green); }
+/* 总览：今日明细滚动 + 更早日期折叠 */
+.day-sub { font-size: 12.5px; color: var(--ink-3); margin: -2px 0 8px; }
+.list.scroll-y { max-height: 296px; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+.list.scroll-y .row:last-child { border-bottom: none; }
+.fold { margin-top: 8px; border-top: 1px dashed var(--line); padding-top: 8px; }
+.fold-head {
+  display: flex; align-items: center; justify-content: space-between; cursor: pointer;
+  font-size: 13px; color: var(--ink-2); padding: 6px 2px; user-select: none;
+}
+.fold-head .chev, .fold-day .chev { color: var(--ink-3); font-size: 12px; }
+.fold-day {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; cursor: pointer;
+  padding: 9px 10px; margin-top: 6px; border-radius: 10px; background: var(--surface-2);
+  font-size: 13px; color: var(--ink); user-select: none;
+}
+.day-detail { padding: 2px 0 2px 4px; }
+.day-detail .row { padding: 8px 0; }
 /* 两卡并排（香烟 / 花圈） */
 .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; align-items: stretch; }
 .pair .card.mini { margin: 0; padding: 12px 13px; display: flex; flex-direction: column; }

@@ -55,7 +55,8 @@ async function renderExpenses(silent) {
                 <div class="list">
                   ${rows
                     .map(
-                      (x) => `<div class="row" data-exp="${x.id}" style="cursor:pointer">
+                      (x, ri) => `<div class="row" data-exp="${x.id}" style="cursor:pointer">
+                        <span class="row-no">${ri + 1}</span>
                         <div class="grow">
                           <div class="t">${esc(x.item_name)} ${x.status === 'void' ? '<span class="tag void">已作废</span>' : ''}${x.status === 'pending' ? '<span class="tag pending">待家属审批</span>' : ''}${x.status === 'rejected' ? '<span class="tag rejected">未通过</span>' : ''}</div>
                           <div class="s">${x.qty}${esc(x.unit || '')} × ${money(x.unit_price_cents)} · ${esc(x.category || '其他')}${
@@ -401,10 +402,11 @@ async function renderGifts(silent) {
                   <span style="margin-left:auto">收礼 <b style="color:var(--green)">${money(sum)}</b> · ${rows.length} 笔</span></div>
                 <div class="list">
                   ${rows
-                    .map((x) => {
+                    .map((x, ri) => {
                       const names = (x.members || []).map((m) => m.name).join('、');
                       const title = x.type === 'group' ? x.group_name : names || '—';
                       return `<div class="row" data-gift="${x.id}" style="cursor:pointer">
+                        <span class="row-no">${ri + 1}</span>
                         <div class="grow">
                           <div class="t">${esc(title)} ${x.status === 'void' ? '<span class="tag void">已作废</span>' : ''}</div>
                           <div class="s">${[

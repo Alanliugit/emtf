@@ -892,6 +892,32 @@ async function route(request, env, url) {
     const day = /^\d{4}-\d{2}-\d{2}$/.test(String(b.entry_date || '')) ? b.entry_date : todayIso();
     const person = String(b.person || '').trim().slice(0, 20);
     const purpose = String(b.purpose || '').trim().slice(0, 60);
+
+    // 先看库存够不够：可用 = 入库 - 已确认领用 - 待家属确认
+    const agg = await env.DB.prepare(
+      `SELECT COALESCE(SUM(CASE WHEN status='approved' THEN qty ELSE 0 END),0) AS used,
+              COALESCE(SUM(CASE WHEN status='pending'  THEN qty ELSE 0 END),0) AS waiting
+       FROM cigarette_logs WHERE case_id = ? AND cig_id = ?`
+    ).bind(c.id, cigId).first();
+    const doneUsed = Number(agg?.used) || 0;
+    const doneWait = Number(agg?.waiting) || 0;
+    const avail = (Number(g.qty) || 0) - doneUsed - doneWait;
+    const unitTxt = g.unit || '包';
+    if (avail <= 0) {
+      return bad(
+        `库存不够：${g.name} 已经没有可领的了（入库 ${g.qty} ${unitTxt}，已领 ${doneUsed}${
+          doneWait ? `，待家属确认 ${doneWait}` : ''
+        }）。请先入库再领用`
+      );
+    }
+    if (qty > avail) {
+      return bad(
+        `库存不够：${g.name} 最多还能领 ${avail} ${unitTxt}（入库 ${g.qty}，已领 ${doneUsed}${
+          doneWait ? `，待家属确认 ${doneWait}` : ''
+        }）`
+      );
+    }
+
     const needAppr = Number(c.cig_approval) === 1;      // 案件开了「香烟领取审批」
     const logId = crypto.randomUUID();
     await env.DB.prepare(

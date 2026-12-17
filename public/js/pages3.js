@@ -18,18 +18,15 @@ async function exportExcel() {
       x.file_count ? '有 ' + x.file_count + ' 张' : '无', x.note || '', statusLabel(x.status),
     ]);
   });
-  // 单独发放的红包也计入支出，逐条列出
-  (d.distributions || []).forEach((x) => {
-    if (!x.amount_cents) return;
-    eSum += x.amount_cents;
-    eAoa.push([
-      eAoa.length, x.entry_date, '回礼红包（单独发放）',
-      `${x.name || ''}${x.purpose ? ' · ' + x.purpose : ''}`, '个', x.qty || 1, '',
-      yuanNum(x.amount_cents), '', '现金', '无', '单独发红包', '正常',
-    ]);
-  });
+  // 回礼红包（随礼里勾选的）按 个数 × 单个金额 计入支出，单独列一行汇总
+  const rpUnit = d.case?.rp_unit_cents || d.stats?.rp_unit_cents || 0;
+  const rpPackets = d.stats?.packets_sent || 0;
+  const rpMoney = rpPackets * rpUnit;
+  if (rpMoney > 0) {
+    eAoa.push(['', '（各日合计）', '回礼红包', `随礼勾选回礼红包 ${rpPackets} 个 × ${yuanNum(rpUnit)}`, '个', rpPackets, yuanNum(rpUnit), yuanNum(rpMoney), '', '现金', '无', '随礼时勾选，按单个金额计入支出', '正常']);
+  }
   eAoa.push([]);
-  eAoa.push(['', '合计（不含作废/未通过）', '', '', '', '', '', yuanNum(eSum), '', '', '', '', '']);
+  eAoa.push(['', '合计（采购 + 回礼红包，不含作废/未通过）', '', '', '', '', '', yuanNum(eSum + rpMoney), '', '', '', '', '']);
   const ws1 = XLSX.utils.aoa_to_sheet(eAoa);
   ws1['!cols'] = [{ wch: 6 }, { wch: 12 }, { wch: 10 }, { wch: 20 }, { wch: 8 }, { wch: 8 }, { wch: 11 }, { wch: 11 }, { wch: 10 }, { wch: 10 }, { wch: 12 }, { wch: 20 }, { wch: 9 }];
   XLSX.utils.book_append_sheet(wb, ws1, '支出明细');
@@ -84,11 +81,13 @@ async function exportExcel() {
   });
   const setts = {};
   (d.days || []).forEach((s) => (setts[s.day] = s));
-  (d.distributions || []).forEach((x) => {
-    const o = hit(x.entry_date);
-    o.packets += x.count || 0;
-    o.expense += x.amount_cents || 0;
-    o.cashOut += x.amount_cents || 0;
+  // 当天回礼红包 = 个数 × 单个金额，计入当天支出
+  const rpUnit2 = d.case?.rp_unit_cents || d.stats?.rp_unit_cents || 0;
+  map.forEach((o) => {
+    const m = o.packets * rpUnit2;
+    o.expense += m;
+    o.cashOut += m;
+    o.rpMoney = m;
   });
   const rows = [...map.values()].sort((a, b) => (a.day > b.day ? 1 : -1));
   const dAoa = [['日期', '礼金(元)', '礼炮花圈(元,另计)', '支出(元)', '当日差额(元)', '回礼红包(个)', '结余(元)', '核算状态', '家属确认时间']];
@@ -102,7 +101,8 @@ async function exportExcel() {
     ]);
   });
   dAoa.push([]);
-  dAoa.push(['总计', yuanNum(gSum), yuanNum(gWreath), yuanNum(eSum), yuanNum(gSum - eSum), '', yuanNum(cash), '', '']);
+  const eSumAll = eSum + (d.stats?.expense_rp || 0);
+  dAoa.push(['总计', yuanNum(gSum), yuanNum(gWreath), yuanNum(eSumAll), yuanNum(gSum - eSumAll), '', yuanNum(cash), '', '']);
   const ws3 = XLSX.utils.aoa_to_sheet(dAoa);
   ws3['!cols'] = [{ wch: 12 }, { wch: 12 }, { wch: 15 }, { wch: 12 }, { wch: 13 }, { wch: 13 }, { wch: 13 }, { wch: 13 }, { wch: 18 }];
   XLSX.utils.book_append_sheet(wb, ws3, '每日汇总');
@@ -193,7 +193,10 @@ async function printDay(day) {
     ]);
     const es = (e.items || []).filter((x) => x.status !== 'void');
     const gs = (g.items || []).filter((x) => x.status !== 'void');
-    const eSum = es.filter((x) => x.status === 'normal').reduce((s, x) => s + x.total_cents, 0);
+    const rpU = (S.caseInfo && S.caseInfo.rp_unit_cents) || 0;
+    const dayPackets = gs.filter((x) => x.status === 'normal').reduce((s, x) => s + (x.packet_count || 0), 0);
+    const dayRpMoney = dayPackets * rpU;
+    const eSum = es.filter((x) => x.status === 'normal').reduce((s, x) => s + x.total_cents, 0) + dayRpMoney;
     const gSum = gs.filter((x) => x.status === 'normal').reduce((s, x) => s + x.total_cents, 0);
     const gWreath = gs.filter((x) => x.status === 'normal').reduce((s, x) => s + (x.wreath_cents || 0), 0);
     const html = `
@@ -202,6 +205,7 @@ async function printDay(day) {
       <div style="font-weight:600;margin:12px 0 6px">一、支出</div>
       <table class="print-table">
         <tr><th style="width:40px">序</th><th>物品名称</th><th>单位</th><th class="num">数量</th><th class="num">单价</th><th class="num">总价</th><th>采购人</th><th>备注</th></tr>
+        ${dayRpMoney ? `<tr><td>+</td><td>回礼红包 ${dayPackets} 个 × ${money(rpU, false)}</td><td>个</td><td class="num">${dayPackets}</td><td class="num">${money(rpU, false)}</td><td class="num">${money(dayRpMoney, false)}</td><td>随礼勾选</td><td>按单个金额计入支出</td></tr>` : ''}
         ${es.map((x, i) => `<tr><td>${i + 1}</td><td>${esc(x.item_name)}</td><td>${esc(x.unit || '')}</td><td class="num">${x.qty}</td><td class="num">${money(x.unit_price_cents, false)}</td><td class="num">${money(x.total_cents, false)}</td><td>${esc(x.buyer || '')}</td><td>${esc(x.note || '')}</td></tr>`).join('') || '<tr><td colspan="8" style="text-align:center;color:#888">无</td></tr>'}
         <tr><th colspan="5">支出合计</th><th class="num">${money(eSum, false)}</th><th colspan="2"></th></tr>
       </table>
@@ -232,14 +236,13 @@ async function printSummary() {
       map.get(x.entry_date).expense += x.total_cents;
     });
     d.gifts.filter((x) => x.status === 'normal').forEach((x) => {
-      if (!map.has(x.entry_date)) map.set(x.entry_date, { day: x.entry_date, income: 0, expense: 0, wreath: 0 });
+      if (!map.has(x.entry_date)) map.set(x.entry_date, { day: x.entry_date, income: 0, expense: 0, wreath: 0, packets: 0 });
       map.get(x.entry_date).income += x.total_cents;
       map.get(x.entry_date).wreath += x.wreath_cents || 0;
+      map.get(x.entry_date).packets = (map.get(x.entry_date).packets || 0) + (x.packet_count || 0);
     });
-    (d.distributions || []).forEach((x) => {
-      if (!map.has(x.entry_date)) map.set(x.entry_date, { day: x.entry_date, income: 0, expense: 0, wreath: 0 });
-      map.get(x.entry_date).expense += x.amount_cents || 0;
-    });
+    const rpU = d.case?.rp_unit_cents || 0;
+    map.forEach((r) => { r.expense += (r.packets || 0) * rpU; });
     const rows = [...map.values()].sort((a, b) => (a.day > b.day ? 1 : -1));
     const html = `
       ${printHead('白事收支总结算单', d.case)}
@@ -247,8 +250,8 @@ async function printSummary() {
         <tr><th style="width:110px">支出合计</th><td class="num">${money(st.expense_cents)}</td><th style="width:110px">礼金合计</th><td class="num">${money(st.income_cents)}</td></tr>
         <tr><th>收支结余</th><td class="num"><b>${money(st.income_cents - st.expense_cents)}</b></td><th>微信礼金</th><td class="num">${money(st.income_online)}</td></tr>
         <tr><th>礼炮花圈（另计）</th><td class="num">${money(st.income_wreath || 0)}</td><th>现金礼金</th><td class="num">${money(st.income_cash)}</td></tr>
-        <tr><th>香烟余量</th><td class="num">${(() => { const u = {}; (d.cigarette_logs || []).forEach((l) => (u[l.cig_id] = (u[l.cig_id] || 0) + (l.qty || 0))); return (d.cigarettes || []).reduce((s2, c) => s2 + ((c.qty || 0) - (u[c.id] || 0)), 0); })()} 包</td><th>单发红包</th><td class="num">${money((d.distributions || []).reduce((s2, x) => s2 + (x.amount_cents || 0), 0))}</td></tr>
-        <tr><th>回礼红包</th><td class="num">已发 ${st.packets_sent} / 应发 ${st.packets_total || '—'} 个</td><th>笔数</th><td class="num">支出 ${st.expense_count} 笔 · 收入 ${st.income_count} 笔</td></tr>
+        <tr><th>香烟余量</th><td class="num">${(() => { const u = {}; (d.cigarette_logs || []).forEach((l) => (u[l.cig_id] = (u[l.cig_id] || 0) + (l.qty || 0))); return (d.cigarettes || []).reduce((s2, c) => s2 + ((c.qty || 0) - (u[c.id] || 0)), 0); })()} 包</td><th>回礼红包</th><td class="num">${st.packets_sent || 0} 个 · ${money(st.expense_rp || 0)}</td></tr>
+        <tr><th>回礼红包进度</th><td class="num">已发 ${st.packets_sent} / 共 ${st.packets_total || '—'} 个</td><th>笔数</th><td class="num">支出 ${st.expense_count} 笔 · 收入 ${st.income_count} 笔</td></tr>
       </table>
       <div style="font-weight:600;margin:14px 0 6px">每日收支</div>
       <table class="print-table">

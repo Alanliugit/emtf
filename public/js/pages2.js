@@ -15,88 +15,81 @@ async function renderRedPacket(silent) {
   } catch (e) {
     return toast(e.message);
   }
-  const left = Math.max(0, d.packets_total - d.packets_sent);
-  const pct = d.packets_total ? Math.min(100, (d.packets_sent / d.packets_total) * 100) : 0;
-  const over = d.packets_total && d.packets_sent > d.packets_total;
+  const total = d.packets_total || 0;
+  const sent = d.packets_sent || 0;
+  const left = Math.max(0, total - sent);
+  const pct = total ? Math.min(100, (sent / total) * 100) : 0;
+  const over = total > 0 && sent > total;
+  const unit = d.rp_unit_cents || 0;
 
   content.innerHTML = `
     <div class="card">
-      <div class="card-head"><h3>红包进度</h3><span class="badge ${over ? 'rejected' : ''}">${d.packets_total ? '共 ' + d.packets_total + ' 个' : '未设置'}</span></div>
-      <div style="display:flex;align-items:flex-end;gap:10px">
-        <div style="font-size:34px;font-weight:700;color:var(--accent);line-height:1;font-variant-numeric:tabular-nums">${d.packets_sent}</div>
-        <div class="muted" style="padding-bottom:4px">/ ${d.packets_total || '—'} 个已发</div>
-        <div style="margin-left:auto;text-align:right" class="muted">剩余 <b style="color:var(--ink);font-size:16px">${d.packets_total ? left : '—'}</b> 个</div>
+      <div class="card-head"><h3>回礼红包进度</h3><span class="badge ${over ? 'rejected' : ''}">共 ${total || '—'} 个</span></div>
+      <div style="display:flex;align-items:flex-end;gap:22px;margin:2px 0 10px">
+        <div>
+          <div style="font-size:38px;font-weight:700;line-height:1;color:var(--accent);font-variant-numeric:tabular-nums">${sent}</div>
+          <div class="muted" style="margin-top:4px">已发红包</div>
+        </div>
+        <div style="width:1px;height:46px;background:var(--line)"></div>
+        <div>
+          <div style="font-size:38px;font-weight:700;line-height:1;color:var(--green);font-variant-numeric:tabular-nums">${total ? left : '—'}</div>
+          <div class="muted" style="margin-top:4px">剩余红包</div>
+        </div>
       </div>
       <div class="bar"><i style="width:${pct}%"></i></div>
-      <div class="muted">只算随礼里勾选的「回礼红包」${d.packets_from_gifts} 个${
-        over ? ' · <span style="color:#a02121">已超出预算</span>' : ''
-      }</div>
-      <div class="inline-hint">单个红包 ${d.rp_unit_cents ? money(d.rp_unit_cents) : '—'} · 预算总额 ${d.rp_total_cents ? money(d.rp_total_cents) : '—'}
-        ${d.rp_unit_cents ? ` · 应发 ${Math.floor(d.rp_total_cents / d.rp_unit_cents)} 个` : ''}</div>
+      <div class="muted" style="margin-top:8px">单个红包 ${unit ? money(unit) : '—'} · 共 ${total || '—'} 个${unit && total ? ` · 合计 ${money(unit * total)}` : ''}</div>
+      <div class="muted" style="margin-top:2px">已按回礼红包计入支出：<b style="color:var(--accent)">${money(d.rp_gift_money || 0)}</b>（${sent} 个 × ${unit ? money(unit) : '—'}）</div>
+      ${
+        over
+          ? `<div class="notice red" style="margin-top:10px">已发 ${sent} 个，超过设定的 ${total} 个。把下面「红包总数」改大即可，数据会跟着对平。</div>`
+          : ''
+      }
     </div>
 
     ${
       isWriter()
         ? `<div class="card">
-            <div class="card-head"><h3>红包设置</h3><span class="muted">记账人填写</span></div>
+            <div class="card-head"><h3>回礼红包设置</h3><span class="muted">记账人填写</span></div>
             <div class="grid2">
-              <div class="field"><label>红包总金额（元）</label><input class="input" id="rp-total" type="number" inputmode="decimal" value="${d.rp_total_cents ? yuanNum(d.rp_total_cents) : ''}" placeholder="如 10000"></div>
-              <div class="field"><label>每个红包金额（元）</label><input class="input" id="rp-unit" type="number" inputmode="decimal" value="${d.rp_unit_cents ? yuanNum(d.rp_unit_cents) : ''}" placeholder="如 20"></div>
+              <div class="field"><label>单个红包金额（元）</label><input class="input" id="rp-unit" type="number" inputmode="decimal" value="${unit ? yuanNum(unit) : ''}" placeholder="如 20"></div>
+              <div class="field"><label>红包总数（个）</label><input class="input" id="rp-count" type="number" inputmode="numeric" value="${total || ''}" placeholder="如 500"></div>
             </div>
-            <div class="inline-hint" id="rp-calc">应发 — 个</div>
+            <div class="inline-hint" id="rp-calc">合计 —</div>
             <button class="btn btn-primary btn-block" id="rp-save" style="margin-top:12px">保存设置</button>
+            <div class="inline-hint">红包不够了就把「红包总数」改大再保存，已发个数不变，进度会自动重算。</div>
           </div>`
         : ''
     }
 
     <div class="card">
-      <div class="card-head"><h3>单独发放红包</h3>${isWriter() ? '<button class="btn btn-sm" data-addrp>＋ 登记</button>' : ''}</div>
-      <div style="display:flex;align-items:flex-end;gap:14px;margin-bottom:6px">
-        <div>
-          <div class="muted" style="font-size:12px">共发放</div>
-          <div style="font-size:22px;font-weight:650;color:var(--accent)">${d.packets_extra_money || 0 ? money(d.packets_extra_money) : '¥0'}</div>
-        </div>
-        <div class="muted">${d.packets_extra || 0} 个 · 已计入支出合计</div>
+      <div class="card-head"><h3>说明</h3></div>
+      <div class="muted" style="font-size:13px;line-height:1.8">
+        · 在「记一笔礼金」里勾选「已回红包」，填几个就消耗几个红包，并按单个金额计入<b>支出合计</b>。<br>
+        · 已发 ${sent} 个 × ${unit ? money(unit) : '—'} = ${money(d.rp_gift_money || 0)}，已经算在支出里，不用重复记支出。<br>
+        · 单独发红包的功能已取消，给帮忙人员的红包请直接记「支出/采购」，用途选「人情工资」。
       </div>
-      <div class="list">
-        ${
-          d.items.length
-            ? d.items
-                .map((x) => {
-                  const q = x.qty || x.count || 1;
-                  const unit = q ? Math.round((x.amount_cents || 0) / q) : 0;
-                  const moneyTxt = x.amount_cents ? `<span class="amt out">${money(x.amount_cents)}</span>` : '';
-                  const detail = x.amount_cents ? `${money(unit)} × ${q} 个` : `${q} 个`;
-                  return `<div class="row"><div class="grow"><div class="t">${esc(x.name || '未署名')} ${moneyTxt}</div>
-                <div class="s">${esc(x.entry_date)} · ${detail}${x.purpose ? ' · ' + esc(x.purpose) : x.note ? ' · ' + esc(x.note) : ''}</div></div>
-                ${isWriter() ? `<button class="btn btn-sm" data-delrp="${x.id}">删除</button>` : ''}</div>`;
-                })
-                .join('')
-            : '<div class="empty" style="padding:26px">还没有单独发放记录<br><span class="muted">（给帮忙的邻居、司机、厨师等，跟随礼回礼是两套数据，分开统计）</span></div>'
-        }
-      </div>
-      <div class="inline-hint">这一块与上面「回礼红包」进度<b>互不相干</b>：单独发放的金额<b>立即计入支出合计</b>，不计入红包进度。</div>
     </div>
     <div style="height:10px"></div>`;
 
   const calc = () => {
-    const t = Number($('#rp-total')?.value) || 0;
     const u = Number($('#rp-unit')?.value) || 0;
+    const n = Number($('#rp-count')?.value) || 0;
     const el = $('#rp-calc');
     if (!el) return;
-    if (!t || !u) return (el.textContent = '应发 — 个');
-    const n = t / u;
-    el.innerHTML = Number.isInteger(n) ? `应发 <b>${n}</b> 个（${money(t * 100)} ÷ ${money(u * 100)}）` : `<span style="color:#a02121">除不尽：${t} ÷ ${u} = ${n.toFixed(2)}，请调整金额</span>`;
+    el.innerHTML = u && n ? `合计 <b>${money(Math.round(u * n * 100))}</b>（${money(Math.round(u * 100))} × ${n} 个）` : '合计 —';
   };
-  const ti = $('#rp-total');
   const ui = $('#rp-unit');
-  if (ti) {
-    ti.oninput = calc;
+  const ci = $('#rp-count');
+  if (ui) {
     ui.oninput = calc;
+    ci.oninput = calc;
     calc();
     $('#rp-save').onclick = async () => {
       try {
-        await api('/api/rp/settings', { method: 'PUT', body: { rp_total_cents: Number(ti.value) || 0, rp_unit_cents: Number(ui.value) || 0 } });
+        await api('/api/rp/settings', {
+          method: 'PUT',
+          body: { rp_unit_cents: Number(ui.value) || 0, rp_count: Number(ci.value) || 0 },
+        });
         toast('已保存');
         renderRedPacket();
       } catch (e) {
@@ -104,73 +97,8 @@ async function renderRedPacket(silent) {
       }
     };
   }
-  const addrp = $('[data-addrp]');
-  if (addrp)
-    addrp.onclick = () => {
-      sheet({
-        title: '登记单独发放',
-        body: `
-          <div class="field"><label>日期</label><input class="input" id="rd-date" type="date" value="${todayStr()}"></div>
-          <div class="field"><label>姓名</label><input class="input" id="rd-name" placeholder="谁领的红包，如 王师傅"></div>
-          <div class="grid2">
-            <div class="field"><label>每个红包金额（元）</label><input class="input" id="rd-amount" type="number" inputmode="decimal" placeholder="如 200"></div>
-            <div class="field"><label>数量</label><input class="input" id="rd-qty" type="number" inputmode="numeric" min="1" value="1"></div>
-          </div>
-          <div class="card" style="box-shadow:none;background:var(--surface-2);padding:10px 14px;margin-bottom:12px">
-            <div style="display:flex;justify-content:space-between;align-items:center">
-              <span class="muted">这一笔合计（计入支出）</span>
-              <b style="font-size:18px;color:var(--accent)" id="rd-sum">¥0</b>
-            </div>
-          </div>
-          <div class="field"><label>用途</label><input class="input" id="rd-purpose" placeholder="如 炒菜师傅 / 司机 / 抬棺"></div>`,
-        foot: `<button class="btn btn-block" data-c>取消</button><button class="btn btn-primary btn-block" data-s>保存</button>`,
-        onMount: (el) => {
-          el.querySelector('[data-c]').onclick = closeModal;
-          const aEl = el.querySelector('#rd-amount');
-          const qEl = el.querySelector('#rd-qty');
-          const sumEl = el.querySelector('#rd-sum');
-          const calcSum = () => {
-            const a = Number(aEl.value) || 0;
-            const q = Math.max(1, Number(qEl.value) || 1);
-            sumEl.textContent = money(Math.round(a * q * 100));
-          };
-          aEl.oninput = calcSum;
-          qEl.oninput = calcSum;
-          el.querySelector('[data-s]').onclick = async () => {
-            try {
-              await api('/api/rp/distributions', {
-                method: 'POST',
-                body: {
-                  entry_date: el.querySelector('#rd-date').value,
-                  name: el.querySelector('#rd-name').value.trim(),
-                  unit_cents: Math.round((Number(aEl.value) || 0) * 100),
-                  qty: Math.max(1, Number(qEl.value) || 1),
-                  purpose: el.querySelector('#rd-purpose').value.trim(),
-                },
-              });
-              closeModal();
-              toast('已登记');
-              renderRedPacket();
-            } catch (e) {
-              toast(e.message);
-            }
-          };
-        },
-      });
-    };
-  $$('[data-delrp]').forEach((b) => (b.onclick = async () => {
-    if (!(await confirmSheet('删除该条发放记录？', '仅删除这一条登记。', '删除', true))) return;
-    try {
-      await api(`/api/rp/distributions/${b.dataset.delrp}`, { method: 'DELETE' });
-      toast('已删除');
-      renderRedPacket();
-    } catch (e) {
-      toast(e.message);
-    }
-  }));
 }
 
-/* ---------- 每日核算 ---------- */
 async function renderDays(silent) {
   if (!silent) await viewShell('每日核算');
   const content = $('#content');
@@ -204,7 +132,7 @@ async function renderDays(silent) {
                 <div class="muted" style="display:flex;gap:16px;flex-wrap:wrap">
                   ${x.wreath ? `<span>礼炮花圈 ${money(x.wreath)}</span>` : ''}
                   <span>当日结余 ${money(x.cash_balance)}</span>
-                  <span>回礼 ${x.packets + x.extra_packets} 个</span>
+                  <span>回礼 ${x.packets} 个</span>
                   ${x.confirmed_at ? `<span>确认于 ${localTime(x.confirmed_at)}</span>` : ''}
                 </div>
                 ${x.status === 'rejected' && x.reject_reason ? `<div class="notice red" style="margin:10px 0 0">家属意见：${esc(x.reject_reason)}</div>` : ''}

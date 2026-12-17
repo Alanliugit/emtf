@@ -153,6 +153,9 @@ textarea.input { min-height: 74px; resize: vertical; line-height: 1.5; }
 .tag.confirmed { background: var(--green-soft); color: var(--green); border-color: #cfe3d8; }
 .tag.void { background: #f3f1ee; color: var(--ink-3); text-decoration: line-through; }
 .tag.rejected { background: #fceceb; color: #a02121; border-color: #f2d3d0; }
+/* 卡片标题里的醒目数字（花圈、香烟等） */
+.num-hl { font-size: 22px; font-weight: 700; color: var(--accent); font-variant-numeric: tabular-nums; padding: 0 2px; }
+.num-hl.green { color: var(--green); }
 /* 礼炮花圈：不计现金，用底色提醒 */
 .hl-wreath { display: inline-block; font-size: 11.5px; line-height: 1.5; padding: 1px 6px; border-radius: 6px; background: #fdf0e2; color: #a4581c; border: 1px solid #f3dcc4; font-weight: 500; }
 .hl-wreath b { color: #8a4310; }

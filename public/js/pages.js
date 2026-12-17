@@ -496,7 +496,7 @@ function startVoice(onResult, onError) {
 
 async function openGiftForm(g, cb) {
   const isEdit = !!g;
-  const base = g || { entry_date: todayStr(), type: 'individual', group_name: '', pay_method: 'cash', packet_count: 0, note: '', wreath_cents: 0, wreath_flag: 0, wreath_count: 1, amount_mode: 'each', total_cents: 0, members: [{ name: '', amount_cents: 0 }] };
+  const base = g || { entry_date: todayStr(), type: 'individual', group_name: '', pay_method: 'cash', packet_count: 0, note: '', wreath_cents: 0, wreath_flag: 0, wreath_count: 1, wreath_money_flag: 0, amount_mode: 'each', total_cents: 0, members: [{ name: '', amount_cents: 0 }] };
   const quick = [100, 200, 300, 500, 1000];
   const initMode = base.amount_mode === 'total' ? 'total' : 'each';
 
@@ -529,8 +529,9 @@ async function openGiftForm(g, cb) {
         <button class="btn btn-sm" id="g-addm" style="margin-top:8px;display:none">＋ 添加一位</button>
       </div>
       <div class="field" id="g-totalbox" style="display:none">
-        <label>礼金总额（整包）</label>
-        <input class="input" id="g-total" type="number" inputmode="decimal" placeholder="如 1000" value="${base.total_cents ? base.total_cents / 100 : ''}">
+        <label>礼金总额（整包 · 只填现金部分）</label>
+        <input class="input" id="g-total" type="number" inputmode="decimal" placeholder="只填现金，如 800" value="${base.total_cents ? base.total_cents / 100 : ''}">
+        <div class="inline-hint">这里<b>只填现金/转账收到的钱</b>。如果这一包里含买了鞭炮、花圈的钱（比如共 1000 里 200 买鞭炮），礼金填 800，200 请在下面勾选「礼炮花圈不计礼金」另外填。</div>
       </div>
       <div class="field">
         <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px">
@@ -554,7 +555,7 @@ async function openGiftForm(g, cb) {
         </div>
       </div>
       <div class="field">
-        <label>花圈 / 礼炮</label>
+        <label>花圈</label>
         <label class="chk"><input type="checkbox" id="g-wflag" ${base.wreath_flag ? 'checked' : ''}> 送了花圈</label>
         <div id="g-wbox" style="display:${base.wreath_flag ? 'block' : 'none'};margin-top:8px">
           <div style="display:flex;gap:8px;align-items:center">
@@ -564,8 +565,15 @@ async function openGiftForm(g, cb) {
             <button class="btn btn-sm" id="g-wplus" type="button" style="min-width:44px">＋</button>
             <span class="muted">个</span>
           </div>
-          <input class="input" id="g-wreath" type="number" inputmode="decimal" placeholder="礼炮花圈折价（元），没有可留空，如 200" value="${base.wreath_cents ? base.wreath_cents / 100 : ''}" style="margin-top:8px">
-          <div class="inline-hint">礼炮花圈只登记，<b>不计入礼金合计</b>，也不计入收支结余</div>
+        </div>
+        <div class="inline-hint">花圈只记个数，不涉及金额</div>
+      </div>
+      <div class="field">
+        <label>礼炮花圈 / 鞭炮等实物（不计礼金）</label>
+        <label class="chk"><input type="checkbox" id="g-wmflag" ${base.wreath_money_flag ? 'checked' : ''}> 礼炮花圈不计礼金</label>
+        <div id="g-wmbox" style="display:${base.wreath_money_flag ? 'block' : 'none'};margin-top:8px">
+          <input class="input" id="g-wreath" type="number" inputmode="decimal" placeholder="折价金额（元），如 200" value="${base.wreath_cents ? base.wreath_cents / 100 : ''}">
+          <div class="inline-hint">这笔钱从礼金里扣出来另记，<b>不计入礼金合计</b>，也不进收支结余。例：共给 1000，其中 200 买了鞭炮，礼金填 800，这里勾上填 200。</div>
         </div>
       </div>
       <div class="field"><label>备注</label><textarea class="input" id="g-note" placeholder="选填">${esc(base.note || '')}</textarea></div>
@@ -597,6 +605,14 @@ async function openGiftForm(g, cb) {
       const wflagEl = el.querySelector('#g-wflag');
       const wbox = el.querySelector('#g-wbox');
       const wcountEl = el.querySelector('#g-wcount');
+      const wmflagEl = el.querySelector('#g-wmflag');
+      const wmbox = el.querySelector('#g-wmbox');
+      if (wmflagEl)
+        wmflagEl.onchange = () => {
+          if (wmbox) wmbox.style.display = wmflagEl.checked ? 'block' : 'none';
+          if (wmflagEl.checked) setTimeout(() => wEl && wEl.focus(), 50);
+          refresh();
+        };
       if (wflagEl)
         wflagEl.onchange = () => {
           if (wbox) wbox.style.display = wflagEl.checked ? 'block' : 'none';
@@ -616,7 +632,8 @@ async function openGiftForm(g, cb) {
         const t = totalNum();
         const w = wreathNum();
         el.querySelector('#g-sum').textContent = money(Math.round(t * 100));
-        el.querySelector('#g-wlabel').textContent = '礼炮花圈 ' + money(Math.round(w * 100)) + '（另计）';
+        el.querySelector('#g-wlabel').textContent =
+          wmflagEl && wmflagEl.checked ? '礼炮花圈 ' + money(Math.round(w * 100)) + '（不计礼金）' : '礼炮花圈 未填';
         el.querySelector('#g-netlabel').textContent = backEl.checked ? '回礼红包 ' + packetNum() + ' 个' : '不回红包';
       };
 
@@ -658,7 +675,7 @@ async function openGiftForm(g, cb) {
       wflagEl.onchange = () => {
         if (wbox) wbox.style.display = wflagEl.checked ? 'block' : 'none';
         if (wflagEl.checked && wcountEl && !Number(wcountEl.value)) wcountEl.value = 1;
-        if (wflagEl.checked && !wEl.value) wEl.focus();
+
         refresh();
       };
       backEl.onchange = () => {
@@ -718,7 +735,8 @@ async function openGiftForm(g, cb) {
           packet_count: packetNum(),
           note: el.querySelector('#g-note').value.trim(),
           total_cents: Math.round(totalNum() * 100),
-          wreath_cents: Math.round(wreathNum() * 100),
+          wreath_cents: wmflagEl && wmflagEl.checked ? Math.round(wreathNum() * 100) : 0,
+          wreath_money_flag: wmflagEl && wmflagEl.checked ? 1 : 0,
           wreath_flag: wflagEl.checked ? 1 : 0,
           wreath_count: wflagEl.checked ? Math.max(1, Number(el.querySelector('#g-wcount').value) || 1) : 0,
           members: members

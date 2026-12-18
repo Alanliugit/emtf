@@ -81,6 +81,26 @@ async function currentUser(req, env) {
   return row;
 }
 
+/**
+ * 删掉一条「支出-照片」引用；只有这张图不再被任何支出引用时，才真删 R2 文件。
+ * （同一张小票会贴到多笔支出上，不能一删就没了）
+ */
+async function dropFileRef(env, caseId, r2Key, expenseId) {
+  if (expenseId) {
+    await env.DB.prepare('DELETE FROM expense_files WHERE case_id = ? AND expense_id = ? AND r2_key = ?')
+      .bind(caseId, expenseId, r2Key)
+      .run();
+  } else {
+    await env.DB.prepare('DELETE FROM expense_files WHERE case_id = ? AND r2_key = ?').bind(caseId, r2Key).run();
+  }
+  const still = await env.DB.prepare('SELECT COUNT(*) AS n FROM expense_files WHERE case_id = ? AND r2_key = ?')
+    .bind(caseId, r2Key)
+    .first();
+  if ((Number(still?.n) || 0) === 0 && String(r2Key).startsWith(`c${caseId}/`)) {
+    await env.BUCKET.delete(r2Key).catch(() => {});
+  }
+}
+
 async function loadCase(env, caseId) {
   if (!caseId) return null;
   return env.DB.prepare('SELECT * FROM cases WHERE id = ?').bind(caseId).first();
@@ -611,6 +631,26 @@ async function route(request, env, url) {
         String(b.pay_method ?? e.pay_method), String(b.note ?? e.note), status, nowIso(), id, c.id
       )
       .run();
+    // 发票照片：按新列表差量同步（列表里没有的连 R2 文件一起删掉）
+    if (Array.isArray(b.files)) {
+      const want = b.files.map((k) => String(k)).filter(Boolean).slice(0, 6);
+      const { results: oldFiles } = await env.DB.prepare(
+        'SELECT r2_key FROM expense_files WHERE expense_id = ? AND case_id = ?'
+      ).bind(id, c.id).all();
+      const oldKeys = oldFiles.map((r) => r.r2_key);
+      const toDel = oldKeys.filter((k) => !want.includes(k));
+      const toAdd = want.filter((k) => !oldKeys.includes(k));
+      for (const k of toDel) await dropFileRef(env, c.id, k, id);
+      if (toAdd.length) {
+        await env.DB.batch(
+          toAdd.map((k) =>
+            env.DB.prepare('INSERT INTO expense_files (id,case_id,expense_id,r2_key,created_at) VALUES (?,?,?,?,?)')
+              .bind(crypto.randomUUID(), c.id, id, k, nowIso())
+          )
+        );
+      }
+    }
+
     if (status === 'pending') {
       const exist = await env.DB.prepare(
         "SELECT id FROM approvals WHERE case_id=? AND type='expense' AND ref_id=? AND status='pending'"
@@ -644,6 +684,80 @@ async function route(request, env, url) {
       'SELECT r2_key FROM expense_files WHERE expense_id = ? AND case_id = ?'
     ).bind(id, c.id).all();
     return ok({ items: results.map((r) => r.r2_key) });
+  }
+
+  // 给已有支出补照片（一次可补多张；也用于「批量补小票」逐笔追加）
+  if (p.match(/^\/api\/expenses\/[^/]+\/files$/) && m === 'POST') {
+    if (!isWriter) return bad('家属账号为只读，不能记账', 403);
+    const id = p.split('/')[3];
+    const e = await env.DB.prepare('SELECT * FROM expenses WHERE id = ? AND case_id = ?').bind(id, c.id).first();
+    if (!e) return bad('记录不存在', 404);
+    // 补发票照片不改金额，即使当天已确认也允许补
+    const b = await body();
+    const keys = (Array.isArray(b.keys) ? b.keys : b.key ? [b.key] : []).map((k) => String(k)).filter(Boolean);
+    if (!keys.length) return bad('没有收到照片');
+    const { results: had } = await env.DB.prepare(
+      'SELECT r2_key FROM expense_files WHERE expense_id = ? AND case_id = ?'
+    ).bind(id, c.id).all();
+    const existKeys = had.map((r) => r.r2_key);
+    const room = Math.max(0, 6 - existKeys.length);
+    const toAdd = keys.filter((k) => !existKeys.includes(k)).slice(0, room);
+    if (!toAdd.length) return bad(room <= 0 ? '这一笔已有 6 张照片了' : '这些照片已经贴在这一笔上了');
+    await env.DB.batch(
+      toAdd.map((k) =>
+        env.DB.prepare('INSERT INTO expense_files (id,case_id,expense_id,r2_key,created_at) VALUES (?,?,?,?,?)')
+          .bind(crypto.randomUUID(), c.id, id, k, nowIso())
+      )
+    );
+    await audit(env, c.id, user.id, 'expense.files.add', `${id} +${toAdd.length}`);
+    return ok({ added: toAdd.length, total: existKeys.length + toAdd.length });
+  }
+
+  // 找回「上传了但没挂到任何一笔上」的照片（比如旧版本补票没保存成功）
+  if (p === '/api/files/orphans' && m === 'GET') {
+    if (!isWriter) return bad('家属账号为只读', 403);
+    let objects = [];
+    try {
+      const listed = await env.BUCKET.list({ prefix: `c${c.id}/`, limit: 300 });
+      objects = listed.objects || [];
+    } catch (e) {
+      return bad('读取照片存储失败');
+    }
+    const { results: used } = await env.DB.prepare('SELECT r2_key FROM expense_files WHERE case_id = ?')
+      .bind(c.id)
+      .all();
+    const usedSet = new Set(used.map((r) => r.r2_key));
+    const items = objects
+      .filter((o) => !usedSet.has(o.key))
+      .sort((a, b) => String(b.uploaded || '').localeCompare(String(a.uploaded || '')))
+      .slice(0, 60)
+      .map((o) => {
+        let t = '';
+        if (o.uploaded) {
+          const d = new Date(o.uploaded);
+          if (!isNaN(d.getTime())) {
+            const z = new Date(d.getTime() + 8 * 3600 * 1000);
+            const p2 = (n) => String(n).padStart(2, '0');
+            t = `${z.getUTCFullYear()}-${p2(z.getUTCMonth() + 1)}-${p2(z.getUTCDate())} ${p2(z.getUTCHours())}:${p2(z.getUTCMinutes())}`;
+          } else {
+            t = String(o.uploaded).slice(0, 16);
+          }
+        }
+        return { key: o.key, uploaded: t };
+      });
+    return ok({ items });
+  }
+
+  // 删除某张已上传的照片（同时删 R2 文件）
+  if (p.match(/^\/api\/files\/delete$/) && m === 'POST') {
+    if (!isWriter) return bad('家属账号为只读，不能记账', 403);
+    const b = await body();
+    const keys = (Array.isArray(b.keys) ? b.keys : b.key ? [b.key] : [])
+      .map((k) => String(k))
+      .filter((k) => k.startsWith(`c${c.id}/`));
+    if (!keys.length) return bad('没有可删除的照片');
+    for (const k of keys) await dropFileRef(env, c.id, k, b.expense_id || null);
+    return ok({ deleted: keys.length });
   }
 
   /* ---- 收入（随礼） ---- */

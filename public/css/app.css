@@ -414,3 +414,39 @@ table.print-table td.num, table.print-table th.num { text-align: right; font-var
 /* 勾选项 */
 .chk { display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--ink); padding: 6px 0; cursor: pointer; }
 .chk input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--accent); }
+
+/* ---------- 看大图浮层 ---------- */
+#img-viewer {
+  display: none;
+  position: fixed;
+  inset: 0;
+  z-index: 900;
+  background: rgba(12, 9, 6, 0.94);
+  align-items: center;
+  justify-content: center;
+  padding: 14px;
+  box-sizing: border-box;
+}
+#img-viewer.on { display: flex; }
+#img-viewer img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  border-radius: 8px;
+  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.4);
+}
+#img-viewer .iv-x {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  border: none;
+  background: rgba(255, 255, 255, 0.22);
+  color: #fff;
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}
+.thumb img { -webkit-tap-highlight-color: transparent; }

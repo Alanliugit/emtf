@@ -486,7 +486,9 @@ async function openBulkFiles(items, cb) {
               <div class="up-bar"><i id="bf-bar"></i></div>
               <div class="up-txt" id="bf-txt">准备上传…</div>
             </div>
-            <div class="thumbs" id="bf-thumbs"></div>`,
+            <div class="thumbs" id="bf-thumbs"></div>
+            <button class="btn btn-sm btn-block" id="bf-orphan" style="margin-top:10px" type="button">🔎 从最近上传的照片里找</button>
+            <div id="bf-orphan-box" style="display:none;margin-top:8px"></div>`,
           foot: `<button class="btn btn-block" data-c2>取消</button><button class="btn btn-primary btn-block" id="bf-save" disabled>上传并贴到这 ${targets.length} 笔</button>`,
           onMount: (el2) => {
             el2.querySelector('[data-c2]').onclick = closeModal;
@@ -515,6 +517,42 @@ async function openBulkFiles(items, cb) {
                   } catch {}
                 };
               });
+            };
+            el2.querySelector('#bf-orphan').onclick = async () => {
+              const box = el2.querySelector('#bf-orphan-box');
+              if (box.style.display === 'block') {
+                box.style.display = 'none';
+                return;
+              }
+              box.style.display = 'block';
+              box.innerHTML = '<div class="muted" style="padding:8px 0">正在找…</div>';
+              try {
+                const r = await api('/api/files/orphans');
+                const list = (r.items || []).filter((o) => !linked.has(o.key));
+                box.innerHTML = list.length
+                  ? `<div class="inline-hint">这些是上传过、但还没挂到任何一笔上的照片（以前补票没保存成功留下的），点一下就能捞回来。</div>
+                     <div class="thumbs">${list
+                       .map(
+                         (o) =>
+                           `<div class="thumb"><img src="/api/file/${encodeURIComponent(o.key)}" data-bpick="${esc(
+                             o.key
+                           )}" title="${esc(o.uploaded)}"></div>`
+                       )
+                       .join('')}</div>`
+                  : '<div class="inline-hint">没有找到未使用的照片。</div>';
+                $$('[data-bpick]', box).forEach((img) => {
+                  img.onclick = () => {
+                    if (linked.has(img.dataset.bpick)) return;
+                    linked.add(img.dataset.bpick);
+                    drawThumbs();
+                    saveBtn.disabled = false;
+                    box.style.display = 'none';
+                    toast('已放入待贴上');
+                  };
+                });
+              } catch (e) {
+                box.innerHTML = `<div class="inline-hint">${esc(e.message)}</div>`;
+              }
             };
             el2.querySelector('#bf-file').onchange = async (ev) => {
               const picked2 = [...ev.target.files];
@@ -576,6 +614,164 @@ async function openBulkFiles(items, cb) {
   });
 }
 
+/* ---------- 给一笔支出补小票（不离开详情页） ---------- */
+async function openAttachFiles(exp, hadCount, after) {
+  const room = Math.max(0, 6 - (hadCount || 0));
+  const upKeys = [];
+  sheet({
+    title: '补拍小票',
+    body: `
+      <div class="inline-hint">${esc(exp.item_name)} · ${money(exp.total_cents)} · ${esc(exp.entry_date)}${
+        hadCount ? ` · 已有 ${hadCount} 张` : ''
+      }</div>
+      ${
+        room <= 0
+          ? '<div class="notice red" style="margin-top:10px">这一笔已经有 6 张照片了，要换的话先去「修改」里删掉旧的。</div>'
+          : `<label class="upload-box" style="display:block;margin-top:10px">📷 拍照 / 选择小票（最多再补 ${room} 张）<input type="file" accept="image/*" capture="environment" multiple id="at-file" style="display:none"></label>
+      <div class="up-prog" id="at-prog" style="display:none">
+        <div class="up-bar"><i id="at-bar"></i></div>
+        <div class="up-txt" id="at-txt">准备上传…</div>
+      </div>
+      <div class="thumbs" id="at-thumbs"></div>
+      <button class="btn btn-sm btn-block" id="at-orphan" style="margin-top:10px" type="button">🔎 从最近上传的照片里找</button>
+      <div id="at-orphan-box" style="display:none;margin-top:8px"></div>`
+      }`,
+    foot:
+      room <= 0
+        ? `<button class="btn btn-block" data-c>知道了</button>`
+        : `<button class="btn btn-block" data-c>取消</button><button class="btn btn-primary btn-block" id="at-save" disabled>贴到这一笔</button>`,
+    onMount: (el) => {
+      el.querySelector('[data-c]').onclick = closeModal;
+      if (room <= 0) return;
+      const thumbsEl = el.querySelector('#at-thumbs');
+      const saveBtn = el.querySelector('#at-save');
+      const prog = el.querySelector('#at-prog');
+      const bar = el.querySelector('#at-bar');
+      const txt = el.querySelector('#at-txt');
+      const draw = () => {
+        thumbsEl.innerHTML = upKeys
+          .map(
+            (k) =>
+              `<div class="thumb"><img src="/api/file/${encodeURIComponent(k)}"><button class="thumb-x" type="button" data-k="${esc(
+                k
+              )}">×</button></div>`
+          )
+          .join('');
+        $$('.thumb-x', thumbsEl).forEach((btn) => {
+          btn.onclick = async () => {
+            const k = btn.dataset.k;
+            const i = upKeys.indexOf(k);
+            if (i >= 0) upKeys.splice(i, 1);
+            draw();
+            saveBtn.disabled = upKeys.length === 0;
+            try {
+              await api('/api/files/delete', { method: 'POST', body: { keys: [k] } });
+            } catch {}
+          };
+        });
+      };
+      el.querySelector('#at-file').onchange = async (ev) => {
+        const picked = [...ev.target.files];
+        ev.target.value = '';
+        if (!picked.length) return;
+        const left = room - upKeys.length;
+        if (left <= 0) return toast(`最多再补 ${room} 张`);
+        const use = picked.slice(0, left);
+        prog.style.display = 'block';
+        for (let i = 0; i < use.length; i++) {
+          try {
+            const k = await uploadImageProgress(use[i], (pct, stage) => {
+              const base = (i / use.length) * 100;
+              const span = (1 / use.length) * 100;
+              bar.style.width = Math.round(stage === 'compress' ? base + 3 : base + pct * span) + '%';
+              txt.textContent =
+                stage === 'compress'
+                  ? `正在处理第 ${i + 1}/${use.length} 张…`
+                  : `正在上传第 ${i + 1}/${use.length} 张… ${Math.round(pct * 100)}%`;
+            });
+            upKeys.push(k);
+            draw();
+          } catch (err) {
+            toast(`第 ${i + 1} 张上传失败：${err.message}`);
+          }
+        }
+        bar.style.width = '100%';
+        txt.textContent = `已上传 ${upKeys.length} 张`;
+        saveBtn.disabled = upKeys.length === 0;
+        setTimeout(() => {
+          prog.style.display = 'none';
+          bar.style.width = '0%';
+        }, 900);
+      };
+      el.querySelector('#at-orphan').onclick = async () => {
+        const box = el.querySelector('#at-orphan-box');
+        if (box.style.display === 'block') {
+          box.style.display = 'none';
+          return;
+        }
+        box.style.display = 'block';
+        box.innerHTML = '<div class="muted" style="padding:8px 0">正在找…</div>';
+        try {
+          const r = await api('/api/files/orphans');
+          const list = (r.items || []).filter((o) => !upKeys.includes(o.key));
+          box.innerHTML = list.length
+            ? `<div class="inline-hint">这些是上传过但还没挂到任何一笔上的照片（多是以前补票没保存成功留下的），点一下就能捞回来。</div>
+               <div class="thumbs">${list
+                 .map(
+                   (o) =>
+                     `<div class="thumb"><img src="/api/file/${encodeURIComponent(o.key)}" data-pick="${esc(
+                       o.key
+                     )}" title="${esc(o.uploaded)}"><button class="thumb-x" type="button" data-pickdel="${esc(
+                       o.key
+                     )}">×</button></div>`
+                 )
+                 .join('')}</div>`
+            : '<div class="inline-hint">没有找到未使用的照片。</div>';
+          $$('[data-pick]', box).forEach((img) => {
+            img.onclick = () => {
+              if (upKeys.includes(img.dataset.pick)) return;
+              if (room - upKeys.length <= 0) return toast(`最多再补 ${room} 张`);
+              upKeys.push(img.dataset.pick);
+              draw();
+              saveBtn.disabled = false;
+              box.style.display = 'none';
+              toast('已放入待贴上，点下面按钮生效');
+            };
+          });
+          $$('[data-pickdel]', box).forEach((btn) => {
+            btn.onclick = async (ev) => {
+              ev.stopPropagation();
+              try {
+                await api('/api/files/delete', { method: 'POST', body: { keys: [btn.dataset.pickdel] } });
+                btn.closest('.thumb').remove();
+                toast('已删除这张');
+              } catch (e) {
+                toast(e.message);
+              }
+            };
+          });
+        } catch (e) {
+          box.innerHTML = `<div class="inline-hint">${esc(e.message)}</div>`;
+        }
+      };
+      saveBtn.onclick = async () => {
+        if (!upKeys.length) return;
+        saveBtn.disabled = true;
+        try {
+          const r = await api(`/api/expenses/${exp.id}/files`, { method: 'POST', body: { keys: upKeys } });
+          closeModal();
+          toast(`已贴上 ${r.added || upKeys.length} 张`);
+          after && after();
+          renderExpenses();
+        } catch (e) {
+          saveBtn.disabled = false;
+          toast(e.message);
+        }
+      };
+    },
+  });
+}
+
 async function openExpenseDetail(x) {
   if (!x) return;
   let files = [];
@@ -599,7 +795,21 @@ async function openExpenseDetail(x) {
         <tr><th>支付方式</th><td>${payLabel(x.pay_method)}</td></tr>
         <tr><th>备注</th><td>${esc(x.note || '—')}</td></tr>
       </table>
-      ${files.length ? `<div class="thumbs">${files.map((k) => `<img src="/api/file/${encodeURIComponent(k)}" style="width:88px;height:88px;cursor:pointer" onclick="window.open(this.src)">`).join('')}</div>` : '<div class="inline-hint">无发票照片</div>'}
+      ${
+        files.length
+          ? `<div class="thumbs">${files
+              .map(
+                (k) =>
+                  `<img src="/api/file/${encodeURIComponent(k)}" style="width:88px;height:88px;cursor:pointer" onclick="window.open(this.src)">`
+              )
+              .join('')}</div>`
+          : '<div class="inline-hint">还没有小票照片</div>'
+      }
+      ${
+        isWriter() && x.status !== 'void'
+          ? `<button class="btn btn-block" data-attach style="margin-top:10px">📷 ${files.length ? '再补小票' : '补拍小票'}</button>`
+          : ''
+      }
     `,
     foot: isWriter()
       ? `<button class="btn btn-block" data-edit>修改</button><button class="btn btn-danger btn-block" data-void>作废</button>`
@@ -613,6 +823,8 @@ async function openExpenseDetail(x) {
           closeModal();
           openExpenseForm(x, () => renderExpenses());
         };
+      const at = el.querySelector('[data-attach]');
+      if (at) at.onclick = () => openAttachFiles(x, files.length, () => openExpenseDetail(x));
       const vd = el.querySelector('[data-void]');
       if (vd)
         vd.onclick = async () => {

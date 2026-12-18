@@ -101,6 +101,10 @@ async function dropFileRef(env, caseId, r2Key, expenseId) {
   }
 }
 
+/* 公共试用账本的事件码：这个案件里的数据是演示数据，账号不许改密码/删案件 */
+const demoCode = (env) => String(env.DEMO_CASE_CODE || 'BRFFZ').trim().toUpperCase();
+const isDemoCase = (env, code) => String(code || '').trim().toUpperCase() === demoCode(env);
+
 async function loadCase(env, caseId) {
   if (!caseId) return null;
   return env.DB.prepare('SELECT * FROM cases WHERE id = ?').bind(caseId).first();
@@ -265,7 +269,7 @@ async function route(request, env, url) {
 
   /* ===== 公开接口 ===== */
   if (p === '/api/login' && m === 'POST') {
-    const { username = '', password = '' } = await body();
+    const { username = '', password = '', admin_key = '' } = await body();
     const u = await env.DB.prepare('SELECT * FROM users WHERE username = ?')
       .bind(String(username).trim())
       .first();
@@ -273,6 +277,13 @@ async function route(request, env, url) {
     if (u.status !== 'active') return bad('该账号已停用，请联系系统管理员', 403);
     const h = await hashPw(String(password), u.salt);
     if (h !== u.pw_hash) return bad('账号或密码错误', 401);
+
+    // 管理员账号默认关闭公网入口：必须在环境变量里配 ADMIN_KEY，并用 域名/?k=密钥 打开
+    if (u.role === 'admin') {
+      const needKey = String(env.ADMIN_KEY || '').trim();
+      const gotKey = String(admin_key || '').trim();
+      if (!needKey || !gotKey || gotKey !== needKey) return bad('账号或密码错误', 401);
+    }
 
     const token = randHex(24);
     const expires = new Date(Date.now() + 30 * 864e5).toISOString();
@@ -364,11 +375,11 @@ async function route(request, env, url) {
 
   if (p === '/api/me' && m === 'GET') {
     await ensureCigSchema(env);
-    if (user.role === 'admin') return ok({ user: { role: 'admin', username: user.username } });
+    if (user.role === 'admin') return ok({ user: { role: 'admin', username: user.username, demo: false } });
     const c = await loadCase(env, user.case_id);
     if (!c) return bad('案件不存在', 404);
     return ok({
-      user: { role: user.role, username: user.username, case_id: c.id },
+      user: { role: user.role, username: user.username, case_id: c.id, demo: isDemoCase(env, c.code) },
       case: {
         id: c.id,
         code: c.code,
@@ -386,6 +397,10 @@ async function route(request, env, url) {
 
   if (p === '/api/change-password' && m === 'POST') {
     const b = await body();
+    const myCase = await loadCase(env, user.case_id);
+    if (myCase && isDemoCase(env, myCase.code)) {
+      return bad('这是公共试用账号，密码统一由管理员维护，正式开通后即可自行修改');
+    }
     const u = await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(user.id).first();
     const h = await hashPw(String(b.old_password || ''), u.salt);
     if (h !== u.pw_hash) return bad('原密码不正确', 403);
@@ -1324,6 +1339,7 @@ async function route(request, env, url) {
 
   if (p === '/api/case/delete-request' && m === 'POST') {
     if (!isWriter) return bad('需由记账人发起', 403);
+    if (isDemoCase(env, c.code)) return bad('公共试用账本不能删除，正式开通后可自行管理');
     const b = await body();
     const u = await env.DB.prepare('SELECT * FROM users WHERE id=?').bind(user.id).first();
     const h = await hashPw(String(b.password || ''), u.salt);
@@ -1342,11 +1358,20 @@ async function route(request, env, url) {
     const h = await hashPw(String(b.password || ''), u.salt);
     if (h !== u.pw_hash) return bad('密码不正确', 403);
 
-    // 1. 删 R2 照片
+    // 1. 删 R2 照片：先删登记过的，再按案件前缀扫一遍（连没关联上的孤儿图一起删干净）
     const { results: files } = await env.DB.prepare('SELECT r2_key FROM expense_files WHERE case_id=?').bind(c.id).all();
     for (const f of files) {
       try { await env.BUCKET.delete(f.r2_key); } catch {}
     }
+    try {
+      let cur = undefined;
+      do {
+        const ls = await env.BUCKET.list({ prefix: `c${c.id}/`, cursor: cur, limit: 1000 });
+        const keys = (ls.objects || []).map((o) => o.key);
+        if (keys.length) await env.BUCKET.delete(keys);
+        cur = ls.truncated ? ls.cursor : null;
+      } while (cur);
+    } catch {}
     // 2. 删 D1 全部数据
     await env.DB.batch([
       env.DB.prepare('DELETE FROM expense_files WHERE case_id=?').bind(c.id),

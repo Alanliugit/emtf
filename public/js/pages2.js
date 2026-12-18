@@ -332,6 +332,12 @@ async function renderExport(silent) {
       <div class="inline-hint">忘了密码不用慌：找系统管理员，可以把两个账号的密码一键重置回账号本身。</div>
     </div>
 
+    <div class="card">
+      <div class="card-head"><h3>使用说明</h3><span class="badge">${APP_VER}</span></div>
+      <div class="muted" style="line-height:1.7">不熟的地方看图文说明：怎么记礼金、怎么批量补小票、怎么提交日结、香烟怎么领。</div>
+      <a class="btn btn-block" href="#/help" data-nav="help" style="margin-top:12px;display:block;text-align:center">📖 打开使用说明</a>
+    </div>
+
     <div class="card" style="border-color:#f0d3d0">
       <div class="card-head"><h3 style="color:#a02121">危险区</h3></div>
       <div class="muted" style="line-height:1.7">

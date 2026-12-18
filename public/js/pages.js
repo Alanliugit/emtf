@@ -277,7 +277,7 @@ async function openExpenseForm(exp, cb) {
         thumbsEl.innerHTML = keys
           .map(
             (k) =>
-              `<div class="thumb"><img src="/api/file/${encodeURIComponent(k)}" alt="发票"><button class="thumb-x" type="button" data-k="${esc(
+              `<div class="thumb"><img src="/api/file/${encodeURIComponent(k)}" alt="发票" onclick="showImage(this.src)"><button class="thumb-x" type="button" data-k="${esc(
                 k
               )}" title="删除这张">×</button></div>`
           )
@@ -800,7 +800,7 @@ async function openExpenseDetail(x) {
           ? `<div class="thumbs">${files
               .map(
                 (k) =>
-                  `<img src="/api/file/${encodeURIComponent(k)}" style="width:88px;height:88px;cursor:pointer" onclick="window.open(this.src)">`
+                  `<img src="/api/file/${encodeURIComponent(k)}" style="width:88px;height:88px;cursor:pointer" onclick="showImage(this.src)">`
               )
               .join('')}</div>`
           : '<div class="inline-hint">还没有小票照片</div>'

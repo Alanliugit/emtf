@@ -41,7 +41,14 @@ async function renderExpenses(silent) {
         <div style="font-size:24px;font-weight:650;color:var(--accent);font-variant-numeric:tabular-nums">${money(total)}</div>
         <div class="muted" style="margin-top:2px">${live.length} 笔 · 现金 ${money(cash)} · 微信等 ${money(total - cash)}</div>
       </div>
-      ${isWriter() ? `<button class="btn btn-primary" data-add>＋ 记一笔支出</button>` : ''}
+      ${
+        isWriter()
+          ? `<div class="btn-row" style="gap:8px">
+              <button class="btn btn-primary" data-add>＋ 记一笔支出</button>
+              <button class="btn" data-bulkfile>🖼 批量补小票</button>
+            </div>`
+          : ''
+      }
     </div>
 
     <div class="card">
@@ -123,6 +130,8 @@ async function renderExpenses(silent) {
 
   const add = $('[data-add]');
   if (add) add.onclick = () => openExpenseForm(null, () => renderExpenses());
+  const bulk = $('[data-bulkfile]');
+  if (bulk) bulk.onclick = () => openBulkFiles(items, () => renderExpenses());
 }
 
 async function openExpenseForm(exp, cb) {
@@ -177,9 +186,14 @@ async function openExpenseForm(exp, cb) {
           <select class="select" id="f-pay">${Object.entries(PAY).map(([k, v]) => `<option value="${k}" ${k === e.pay_method ? 'selected' : ''}>${v}</option>`).join('')}</select>
         </div>
       </div>
-      <div class="field"><label>发票照片</label>
-        <label class="upload-box" style="display:block">📷 拍照 / 选择照片<input type="file" accept="image/*" capture="environment" multiple id="f-file" style="display:none"></label>
-        <div class="thumbs" id="f-thumbs">${files.map((k) => `<img src="/api/file/${encodeURIComponent(k)}" data-k="${esc(k)}">`).join('')}</div>
+      <div class="field"><label>发票照片（最多 6 张）</label>
+        <label class="upload-box" style="display:block">📷 拍照 / 选择照片（可一次多选）<input type="file" accept="image/*" capture="environment" multiple id="f-file" style="display:none"></label>
+        <div class="up-prog" id="f-prog" style="display:none">
+          <div class="up-bar"><i id="f-prog-i"></i></div>
+          <div class="up-txt" id="f-prog-t">准备上传…</div>
+        </div>
+        <div class="thumbs" id="f-thumbs"></div>
+        <div class="inline-hint">传错了点照片上的 × 删掉即可。</div>
       </div>
       <div class="field"><label>备注</label><textarea class="input" id="f-note" placeholder="选填">${esc(e.note || '')}</textarea></div>
       ${S.caseInfo && S.caseInfo.threshold_cents ? `<div class="inline-hint">单笔 ≥ ${money(S.caseInfo.threshold_cents)} 将自动进入家属审批（按一行一个金额算）</div>` : ''}
@@ -257,20 +271,78 @@ async function openExpenseForm(exp, cb) {
         if (ev.target.value === '__custom') el.querySelector('#f-cat-input').focus();
       };
 
+      /* ---- 发票照片：缩略图 + 删除 + 上传进度 ---- */
+      const thumbsEl = el.querySelector('#f-thumbs');
+      const renderThumbs = () => {
+        thumbsEl.innerHTML = keys
+          .map(
+            (k) =>
+              `<div class="thumb"><img src="/api/file/${encodeURIComponent(k)}" alt="发票"><button class="thumb-x" type="button" data-k="${esc(
+                k
+              )}" title="删除这张">×</button></div>`
+          )
+          .join('');
+        $$('.thumb-x', thumbsEl).forEach((btn) => {
+          btn.onclick = async (ev) => {
+            ev.preventDefault();
+            ev.stopPropagation();
+            const k = btn.dataset.k;
+            // 注意：这里不能弹确认框，确认框会把整个表单覆盖掉
+            const i = keys.indexOf(k);
+            if (i >= 0) keys.splice(i, 1);
+            renderThumbs();
+            try {
+              await api('/api/files/delete', {
+                method: 'POST',
+                body: { keys: [k], expense_id: isEdit ? exp.id : null },
+              });
+              toast('照片已删除');
+            } catch (err) {
+              toast('照片已从表单移除（' + err.message + '）');
+            }
+          };
+        });
+      };
+      renderThumbs();
+
       el.querySelector('#f-file').onchange = async (ev) => {
-        const fl = [...ev.target.files].slice(0, 4);
+        const picked = [...ev.target.files];
         ev.target.value = '';
-        for (const f of fl) {
+        if (!picked.length) return;
+        const room = 6 - keys.length;
+        if (room <= 0) return toast('这一笔最多 6 张照片');
+        const list = picked.slice(0, room);
+        if (picked.length > room) toast(`最多 6 张，多出的 ${picked.length - room} 张没上传`);
+        const prog = el.querySelector('#f-prog');
+        const bar = el.querySelector('#f-prog-i');
+        const txt = el.querySelector('#f-prog-t');
+        prog.style.display = 'block';
+        let ok = 0;
+        for (let i = 0; i < list.length; i++) {
           try {
-            const k = await uploadImage(f);
+            const k = await uploadImageProgress(list[i], (pct, stage) => {
+              const base = (i / list.length) * 100;
+              const span = (1 / list.length) * 100;
+              const p = stage === 'compress' ? base + 2 : base + pct * span;
+              bar.style.width = Math.max(2, Math.round(p)) + '%';
+              txt.textContent =
+                stage === 'compress'
+                  ? `正在处理第 ${i + 1}/${list.length} 张…`
+                  : `正在上传第 ${i + 1}/${list.length} 张… ${Math.round(pct * 100)}%`;
+            });
             keys.push(k);
-            const img = document.createElement('img');
-            img.src = `/api/file/${encodeURIComponent(k)}`;
-            el.querySelector('#f-thumbs').appendChild(img);
+            ok += 1;
+            renderThumbs();
           } catch (err) {
-            toast('上传失败：' + err.message);
+            toast(`第 ${i + 1} 张上传失败：${err.message}`);
           }
         }
+        bar.style.width = '100%';
+        txt.textContent = ok ? `已上传 ${ok} 张` : '上传失败';
+        setTimeout(() => {
+          prog.style.display = 'none';
+          bar.style.width = '0%';
+        }, 900);
       };
 
       el.querySelector('[data-close2]').onclick = closeModal;
@@ -329,6 +401,176 @@ async function openExpenseForm(exp, cb) {
         } catch (err) {
           toast(err.message);
         }
+      };
+    },
+  });
+}
+
+/* ---------- 批量补小票：同一次购物的小票，一次贴到多笔支出上 ---------- */
+async function openBulkFiles(items, cb) {
+  const list = (items || []).filter((x) => x.status !== 'void');
+  if (!list.length) return toast('还没有支出记录');
+  const picked = new Set();
+  sheet({
+    title: '批量补小票 · 第一步：选支出',
+    wide: true,
+    body: `
+      <div class="inline-hint">同一次买东西、被分开记成好几笔的（比如生姜、蒜、葱、牛肉、鸡、鸭），在这里勾选起来，同一张小票一次全贴上。</div>
+      <input class="input" id="bf-q" placeholder="搜物品 / 采购人 / 日期" style="margin:10px 0 8px">
+      <div style="display:flex;gap:8px;align-items:center;margin-bottom:6px">
+        <button class="btn btn-sm" id="bf-all" type="button">全选结果</button>
+        <button class="btn btn-sm" id="bf-none" type="button">清空</button>
+        <span class="muted" id="bf-n" style="margin-left:auto;font-size:12.5px">已选 0 笔</span>
+      </div>
+      <div style="max-height:46vh;overflow:auto;border-top:1px dashed var(--line)" id="bf-list"></div>`,
+    foot: `<button class="btn btn-block" data-c>取消</button><button class="btn btn-primary btn-block" id="bf-next">下一步：选照片</button>`,
+    onMount: (el) => {
+      el.querySelector('[data-c]').onclick = closeModal;
+      const listEl = el.querySelector('#bf-list');
+      const nEl = el.querySelector('#bf-n');
+      const qEl = el.querySelector('#bf-q');
+      const render = () => {
+        const kw = qEl.value.trim();
+        const rows = list.filter(
+          (x) => !kw || [x.item_name, x.buyer, x.entry_date, x.category].some((t) => (t || '').includes(kw))
+        );
+        listEl.innerHTML = rows.length
+          ? rows
+              .map(
+                (x) => `<label class="pick-row">
+                  <input type="checkbox" data-id="${x.id}" ${picked.has(x.id) ? 'checked' : ''}>
+                  <span class="pd">${esc((x.entry_date || '').slice(5))}</span>
+                  <span class="pn">${esc(x.item_name)}</span>
+                  <span class="pa">${money(x.total_cents)}</span>
+                  <span class="pc">${x.file_count ? '📎' + x.file_count : '无票'}</span>
+                </label>`
+              )
+              .join('')
+          : '<div class="empty" style="padding:20px">没有匹配的支出</div>';
+        $$('input[type=checkbox]', listEl).forEach((cb2) => {
+          cb2.onchange = () => {
+            if (cb2.checked) picked.add(cb2.dataset.id);
+            else picked.delete(cb2.dataset.id);
+            nEl.textContent = `已选 ${picked.size} 笔`;
+          };
+        });
+        nEl.textContent = `已选 ${picked.size} 笔`;
+      };
+      qEl.oninput = render;
+      render();
+      el.querySelector('#bf-all').onclick = () => {
+        $$('input[type=checkbox]', listEl).forEach((cb2) => {
+          cb2.checked = true;
+          picked.add(cb2.dataset.id);
+        });
+        nEl.textContent = `已选 ${picked.size} 笔`;
+      };
+      el.querySelector('#bf-none').onclick = () => {
+        picked.clear();
+        $$('input[type=checkbox]', listEl).forEach((cb2) => (cb2.checked = false));
+        nEl.textContent = '已选 0 笔';
+      };
+      el.querySelector('#bf-next').onclick = () => {
+        if (!picked.size) return toast('先勾选要贴小票的支出');
+        const targets = list.filter((x) => picked.has(x.id));
+        const linked = new Set();
+        sheet({
+          title: `第二步：给这 ${targets.length} 笔贴小票`,
+          body: `
+            <div class="inline-hint">已选：${targets
+              .slice(0, 8)
+              .map((t) => esc(t.item_name))
+              .join('、')}${targets.length > 8 ? ' 等' : ''}</div>
+            <label class="upload-box" style="display:block;margin-top:10px">📷 拍照 / 选择小票（可一次多选，最多 6 张）<input type="file" accept="image/*" capture="environment" multiple id="bf-file" style="display:none"></label>
+            <div class="up-prog" id="bf-prog" style="display:none">
+              <div class="up-bar"><i id="bf-bar"></i></div>
+              <div class="up-txt" id="bf-txt">准备上传…</div>
+            </div>
+            <div class="thumbs" id="bf-thumbs"></div>`,
+          foot: `<button class="btn btn-block" data-c2>取消</button><button class="btn btn-primary btn-block" id="bf-save" disabled>上传并贴到这 ${targets.length} 笔</button>`,
+          onMount: (el2) => {
+            el2.querySelector('[data-c2]').onclick = closeModal;
+            const thumbsEl = el2.querySelector('#bf-thumbs');
+            const saveBtn = el2.querySelector('#bf-save');
+            const prog = el2.querySelector('#bf-prog');
+            const bar = el2.querySelector('#bf-bar');
+            const txt = el2.querySelector('#bf-txt');
+            const drawThumbs = () => {
+              thumbsEl.innerHTML = [...linked]
+                .map(
+                  (k) =>
+                    `<div class="thumb"><img src="/api/file/${encodeURIComponent(k)}"><button class="thumb-x" type="button" data-k="${esc(
+                      k
+                    )}">×</button></div>`
+                )
+                .join('');
+              $$('.thumb-x', thumbsEl).forEach((btn) => {
+                btn.onclick = async () => {
+                  const k = btn.dataset.k;
+                  linked.delete(k);
+                  drawThumbs();
+                  saveBtn.disabled = linked.size === 0;
+                  try {
+                    await api('/api/files/delete', { method: 'POST', body: { keys: [k] } });
+                  } catch {}
+                };
+              });
+            };
+            el2.querySelector('#bf-file').onchange = async (ev) => {
+              const picked2 = [...ev.target.files];
+              ev.target.value = '';
+              if (!picked2.length) return;
+              const room = 6 - linked.size;
+              if (room <= 0) return toast('最多 6 张');
+              const use = picked2.slice(0, room);
+              prog.style.display = 'block';
+              for (let i = 0; i < use.length; i++) {
+                try {
+                  const k = await uploadImageProgress(use[i], (pct, stage) => {
+                    const base = (i / use.length) * 100;
+                    const span = (1 / use.length) * 100;
+                    bar.style.width = Math.round(stage === 'compress' ? base + 3 : base + pct * span) + '%';
+                    txt.textContent =
+                      stage === 'compress'
+                        ? `正在处理第 ${i + 1}/${use.length} 张…`
+                        : `正在上传第 ${i + 1}/${use.length} 张… ${Math.round(pct * 100)}%`;
+                  });
+                  linked.add(k);
+                  drawThumbs();
+                } catch (err) {
+                  toast(`第 ${i + 1} 张上传失败：${err.message}`);
+                }
+              }
+              bar.style.width = '100%';
+              txt.textContent = `已上传 ${linked.size} 张`;
+              saveBtn.disabled = linked.size === 0;
+              setTimeout(() => {
+                prog.style.display = 'none';
+                bar.style.width = '0%';
+              }, 900);
+            };
+            saveBtn.onclick = async () => {
+              const keys = [...linked];
+              if (!keys.length) return toast('先选照片');
+              saveBtn.disabled = true;
+              saveBtn.textContent = '正在贴…';
+              let ok = 0;
+              const fails = [];
+              for (const t of targets) {
+                try {
+                  await api(`/api/expenses/${t.id}/files`, { method: 'POST', body: { keys } });
+                  ok += 1;
+                } catch (e) {
+                  fails.push(`${t.item_name}：${e.message}`);
+                }
+              }
+              closeModal();
+              toast(`已给 ${ok} 笔贴上小票${fails.length ? `，${fails.length} 笔没贴上` : ''}`);
+              if (fails.length) console.warn('补小票失败：', fails);
+              cb && cb();
+            };
+          },
+        });
       };
     },
   });
@@ -618,7 +860,11 @@ async function openGiftForm(g, cb) {
         <div class="inline-hint" id="g-vhint" style="display:none"></div>
       </div>
       <div class="field"><label>收款方式</label>
-        <select class="select" id="g-pay">${Object.entries(PAY).map(([k, v]) => `<option value="${k}" ${k === base.pay_method ? 'selected' : ''}>${v}</option>`).join('')}</select>
+        <select class="select" id="g-pay">${(() => {
+          const keys = ['cash', 'wechat'];
+          const extra = base.pay_method && !keys.includes(base.pay_method) ? [base.pay_method] : [];  // 老数据编辑时保留原值
+          return [...keys, ...extra].map((k) => `<option value="${k}" ${k === base.pay_method ? 'selected' : ''}>${PAY[k] || k}</option>`).join('');
+        })()}</select>
       </div>
       <div class="field">
         <label>回礼红包</label>
@@ -667,6 +913,7 @@ async function openGiftForm(g, cb) {
     foot: `<button class="btn btn-block" data-close2>取消</button><button class="btn btn-green btn-block" data-save>保存</button>`,
     onMount: (el) => {
       let members = (base.members || []).map((m) => ({ name: m.name || '', amount: (m.amount_cents || 0) / 100 }));
+      let lastIdx = 0;   // 快捷金额填到「刚点过的那位」随礼人
       if (!members.length) members = [{ name: '', amount: 0 }];
       if (base.type === 'group' && members.length === 1) members.push({ name: '', amount: 0 });
 
@@ -731,8 +978,14 @@ async function openGiftForm(g, cb) {
         el.querySelector('#g-modewrap').style.display = isGroup ? 'block' : 'none';
         el.querySelector('#g-totalbox').style.display = one ? 'block' : 'none';
         el.querySelector('#g-mhint').textContent = isGroup ? '（一个红包里包了谁，逐行填）' : '';
-        $$('[data-mn]', box).forEach((i2) => (i2.oninput = (ev) => (members[+i2.dataset.mn].name = ev.target.value)));
-        $$('[data-ma]', box).forEach((i2) => (i2.oninput = (ev) => { members[+i2.dataset.ma].amount = Number(ev.target.value) || 0; refresh(); }));
+        $$('[data-mn]', box).forEach((i2) => {
+          i2.onfocus = () => { lastIdx = +i2.dataset.mn; };
+          i2.oninput = (ev) => (members[+i2.dataset.mn].name = ev.target.value);
+        });
+        $$('[data-ma]', box).forEach((i2) => {
+          i2.onfocus = () => { lastIdx = +i2.dataset.ma; };
+          i2.oninput = (ev) => { members[+i2.dataset.ma].amount = Number(ev.target.value) || 0; refresh(); };
+        });
         $$('[data-mdel]', box).forEach((b) => (b.onclick = () => { members.splice(+b.dataset.mdel, 1); renderMembers(); refresh(); }));
         refresh();
       };
@@ -785,9 +1038,16 @@ async function openGiftForm(g, cb) {
       };
       el.querySelector('#g-addm').onclick = () => { members.push({ name: '', amount: 0 }); renderMembers(); };
       $$('[data-q]', el).forEach((b) => (b.onclick = () => {
-        if (modeNow() === 'total') totalEl.value = +b.dataset.q;
-        else members[0].amount = +b.dataset.q;
+        if (modeNow() === 'total') {
+          totalEl.value = +b.dataset.q;
+          renderMembers();
+          return;
+        }
+        const idx = members[lastIdx] ? lastIdx : 0;
+        members[idx].amount = +b.dataset.q;
         renderMembers();
+        const back = $$('[data-ma]', el)[idx];   // 填完焦点回原位，方便接着改
+        if (back) { back.focus(); back.select && back.select(); }
       }));
       el.querySelector('#g-pminus').onclick = () => {
         const i2 = el.querySelector('#g-packet');

@@ -1,0 +1,47 @@
+# ── 依赖与构建产物 ─────────────────────────────
+node_modules/
+.wrangler/
+dist/
+.cache/
+
+# ── 本地配置与密钥（真实值只留在你自己的电脑上）──
+.dev.vars
+.dev.vars.*
+.env
+.env.*
+secrets.json
+
+# ── 日志 ─────────────────────────────────────
+*.log
+npm-debug.log*
+
+# ── 数据库备份 / 导出的账本数据 ─────────────────
+reset.sql
+backup-*.sql
+*.sqlite
+*.sqlite3
+*.db
+
+# ── 截图（界面里含真实姓名与账目）──────────────
+/shots/
+/*.png
+/*.jpg
+/*.jpeg
+
+# ── 内部脚本（含演示账号、密码重置、部署命令）──
+demo-seed.mjs
+reset-pw.mjs
+deploy.sh
+shots.py
+
+# ── 系统垃圾文件 ─────────────────────────────
+.DS_Store
+Thumbs.db
+._*
+desktop.ini
+
+# ⚠️ 下面这些【不要】加进来，否则 Cloudflare 构建会直接失败：
+#   wrangler.toml              ← 构建时靠它读 D1 / R2 绑定
+#   package.json               ← 构建时要装依赖
+#   schema.sql / migrate-*.sql ← 新环境建库要用
+#   public/                    ← 网站本体

@@ -514,13 +514,20 @@ async function route(request, env, url) {
       "SELECT id, type, payload, requested_at FROM approvals WHERE case_id = ? AND status = 'pending' ORDER BY requested_at DESC"
     ).bind(c.id).all();
     const { results: cigs } = await env.DB.prepare(
-      `SELECT g.id, g.name, g.unit, g.qty, COALESCE(SUM(CASE WHEN l.status = 'approved' THEN l.qty ELSE 0 END),0) AS used
+      `SELECT g.id, g.name, g.unit, g.qty,
+              COALESCE(SUM(CASE WHEN l.status = 'approved' THEN l.qty ELSE 0 END),0) AS used,
+              COALESCE(SUM(CASE WHEN l.status = 'pending'  THEN l.qty ELSE 0 END),0) AS waiting
        FROM cigarettes g LEFT JOIN cigarette_logs l ON l.cig_id = g.id
        WHERE g.case_id = ? GROUP BY g.id ORDER BY g.created_at ASC`
     ).bind(c.id).all();
     return ok({
       stats,
-      cigarettes: cigs.map((x) => ({ ...x, left: (x.qty || 0) - (x.used || 0) })),
+      // 余量 = 入库 - 已确认 - 待确认，和「领用」时的可用量保持一致
+      cigarettes: cigs.map((x) => ({
+        ...x,
+        left: Math.max(0, (x.qty || 0) - (x.used || 0) - (x.waiting || 0)),
+        left_raw: (x.qty || 0) - (x.used || 0),
+      })),
       today,
       today_expenses: todayExp.results,
       today_gifts: todayGift.results,
@@ -619,6 +626,7 @@ async function route(request, env, url) {
     const qty = b.qty != null ? Number(b.qty) : e.qty;
     const unitPrice = b.unit_price != null ? yuan(b.unit_price) : e.unit_price_cents;
     let total = b.total_cents != null ? Math.round(Number(b.total_cents)) : Math.round(qty * unitPrice);
+    if (!Number.isFinite(total) || total <= 0) return bad('金额不合法');
     const status = c.threshold_cents > 0 && total >= c.threshold_cents ? 'pending' : 'normal';
 
     await env.DB.prepare(
@@ -674,6 +682,10 @@ async function route(request, env, url) {
     const b = await body();
     await env.DB.prepare("UPDATE expenses SET status='void', void_reason=?, updated_at=? WHERE id=?")
       .bind(String(b.reason || '作废'), nowIso(), id).run();
+    // 这笔若还在等家属审批，一起结掉，别留一条点不动的申请
+    await env.DB.prepare(
+      "UPDATE approvals SET status='rejected', decided_at=?, comment='该笔支出已作废' WHERE case_id=? AND type='expense' AND ref_id=? AND status='pending'"
+    ).bind(nowIso(), c.id, id).run();
     await audit(env, c.id, user.id, 'expense.void', id);
     return ok();
   }
@@ -958,7 +970,7 @@ async function route(request, env, url) {
       ...g,
       used: used[g.id] || 0,
       waiting: waiting[g.id] || 0,
-      left: (g.qty || 0) - (used[g.id] || 0),
+      left: Math.max(0, (g.qty || 0) - (used[g.id] || 0) - (waiting[g.id] || 0)),
     }));
     return ok({ items, logs, can_write: isWriter, cig_approval: Number(c.cig_approval) === 1 });
   }
@@ -1209,6 +1221,21 @@ async function route(request, env, url) {
     if (a.status !== 'pending') return bad('该申请已处理');
     const approve = b.decision === 'approve';
     const st = approve ? 'approved' : 'rejected';
+
+    // 前置校验：对象已经没了/作废了，就直接告诉家属，别假装成功
+    if (a.type === 'expense') {
+      const ex = await env.DB.prepare('SELECT status FROM expenses WHERE id = ? AND case_id = ?')
+        .bind(a.ref_id, c.id)
+        .first();
+      if (!ex) return bad('该笔支出已不存在');
+      if (ex.status === 'void') return bad('该笔支出已作废，无需审批');
+    }
+    if (a.type === 'cig_out') {
+      const lg = await env.DB.prepare('SELECT id FROM cigarette_logs WHERE id = ? AND case_id = ?')
+        .bind(a.ref_id, c.id)
+        .first();
+      if (!lg) return bad('这条香烟领用已被删除，无需审批');
+    }
 
     await env.DB.prepare('UPDATE approvals SET status=?, decided_by=?, decided_at=?, comment=? WHERE id=?')
       .bind(st, user.id, nowIso(), String(b.comment || '').slice(0, 200), id).run();

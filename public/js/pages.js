@@ -1,4 +1,24 @@
 /* ================= 各页面 ================= */
+
+/* 看大图：站内浮层，手机/平板不会新开窗口跳走 */
+function showImage(src) {
+  if (!src) return;
+  let w = document.getElementById('img-viewer');
+  if (!w) {
+    w = document.createElement('div');
+    w.id = 'img-viewer';
+    w.innerHTML =
+      '<img alt="小票大图"><button class="iv-x" type="button" aria-label="关闭">✕</button>';
+    document.body.appendChild(w);
+    w.addEventListener('click', () => {
+      w.classList.remove('on');
+      document.body.style.overflow = '';
+    });
+  }
+  w.querySelector('img').src = src;
+  w.classList.add('on');
+  document.body.style.overflow = 'hidden';
+}
 const CATS = ['祭祀用品', '灵堂搭建', '瓜子水果', '棋牌纸笔', '酒水香烟', '烟火鞭炮', '食材配料', '人情工资'];
 const isWriter = () => S.me && S.me.role === 'bookkeeper';
 const isFamily = () => S.me && S.me.role === 'family';

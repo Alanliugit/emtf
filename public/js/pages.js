@@ -618,11 +618,7 @@ async function openGiftForm(g, cb) {
         <div class="inline-hint" id="g-vhint" style="display:none"></div>
       </div>
       <div class="field"><label>收款方式</label>
-        <select class="select" id="g-pay">${(() => {
-          const keys = ['cash', 'wechat'];
-          const extra = base.pay_method && !keys.includes(base.pay_method) ? [base.pay_method] : [];  // 老数据编辑时保留原值
-          return [...keys, ...extra].map((k) => `<option value="${k}" ${k === base.pay_method ? 'selected' : ''}>${PAY[k] || k}</option>`).join('');
-        })()}</select>
+        <select class="select" id="g-pay">${Object.entries(PAY).map(([k, v]) => `<option value="${k}" ${k === base.pay_method ? 'selected' : ''}>${v}</option>`).join('')}</select>
       </div>
       <div class="field">
         <label>回礼红包</label>
@@ -671,7 +667,6 @@ async function openGiftForm(g, cb) {
     foot: `<button class="btn btn-block" data-close2>取消</button><button class="btn btn-green btn-block" data-save>保存</button>`,
     onMount: (el) => {
       let members = (base.members || []).map((m) => ({ name: m.name || '', amount: (m.amount_cents || 0) / 100 }));
-      let lastIdx = 0;   // 快捷金额填到「刚点过的那位」随礼人
       if (!members.length) members = [{ name: '', amount: 0 }];
       if (base.type === 'group' && members.length === 1) members.push({ name: '', amount: 0 });
 
@@ -736,14 +731,8 @@ async function openGiftForm(g, cb) {
         el.querySelector('#g-modewrap').style.display = isGroup ? 'block' : 'none';
         el.querySelector('#g-totalbox').style.display = one ? 'block' : 'none';
         el.querySelector('#g-mhint').textContent = isGroup ? '（一个红包里包了谁，逐行填）' : '';
-        $$('[data-mn]', box).forEach((i2) => {
-          i2.onfocus = () => { lastIdx = +i2.dataset.mn; };
-          i2.oninput = (ev) => (members[+i2.dataset.mn].name = ev.target.value);
-        });
-        $$('[data-ma]', box).forEach((i2) => {
-          i2.onfocus = () => { lastIdx = +i2.dataset.ma; };
-          i2.oninput = (ev) => { members[+i2.dataset.ma].amount = Number(ev.target.value) || 0; refresh(); };
-        });
+        $$('[data-mn]', box).forEach((i2) => (i2.oninput = (ev) => (members[+i2.dataset.mn].name = ev.target.value)));
+        $$('[data-ma]', box).forEach((i2) => (i2.oninput = (ev) => { members[+i2.dataset.ma].amount = Number(ev.target.value) || 0; refresh(); }));
         $$('[data-mdel]', box).forEach((b) => (b.onclick = () => { members.splice(+b.dataset.mdel, 1); renderMembers(); refresh(); }));
         refresh();
       };
@@ -796,16 +785,9 @@ async function openGiftForm(g, cb) {
       };
       el.querySelector('#g-addm').onclick = () => { members.push({ name: '', amount: 0 }); renderMembers(); };
       $$('[data-q]', el).forEach((b) => (b.onclick = () => {
-        if (modeNow() === 'total') {
-          totalEl.value = +b.dataset.q;
-          renderMembers();
-          return;
-        }
-        const idx = members[lastIdx] ? lastIdx : 0;
-        members[idx].amount = +b.dataset.q;
+        if (modeNow() === 'total') totalEl.value = +b.dataset.q;
+        else members[0].amount = +b.dataset.q;
         renderMembers();
-        const back = $$('[data-ma]', el)[idx];   // 填完焦点回原位，方便接着改
-        if (back) { back.focus(); back.select && back.select(); }
       }));
       el.querySelector('#g-pminus').onclick = () => {
         const i2 = el.querySelector('#g-packet');

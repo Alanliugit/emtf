@@ -12,6 +12,8 @@ const S = {
   searchData: null,                        // 总览搜索用的全量缓存
 };
 
+const APP_VER = 'v0.29';
+
 const NAV = [
   { k: 'home', label: '总览', short: '总览', ico: '⌂' },
   { k: 'expenses', label: '支出/采购', short: '支出', ico: '−' },
@@ -28,6 +30,7 @@ window.addEventListener('hashchange', () => {
   if (!S.me) {
     // 未登录时也要能切到「申请开通」页
     if (r === 'register') renderRegister();
+    else if (r === 'help') renderHelp();
     else renderLogin();
     return;
   }
@@ -44,7 +47,10 @@ function routeFromHash() {
 async function boot() {
   try {
     const r = await api('/api/me');
-    if (!r.user) return renderLogin();
+    if (!r.user) {
+      if (routeFromHash() === 'help') return renderHelp();
+      return renderLogin();
+    }
     S.me = r.user;
     S.caseInfo = r.case || null;
     S.q = { home: '', exp: '', gift: '' };   // 每次启动清空搜索词
@@ -77,15 +83,73 @@ function startTick() {
 }
 
 /* ---------- 登录 ---------- */
+/* 试用账号：想换试用案件，同时改后端环境变量 DEMO_CASE_CODE */
+const DEMO_ACCOUNTS = { jz: 'JZ-BRFFZ-01', js: 'JS-BRFFZ-01' };
+
 function renderLogin() {
   clearInterval(S.tick);
   S.me = null;
   S.route = 'login';
   $('#app').innerHTML = `
-  <div class="auth-wrap">
+  <div class="auth-wrap login-wrap">
+    <div class="hero-head">
+      <div class="hero-top">
+        <div class="hero-logo">白事账务</div>
+        <a class="hero-help" href="#/help">📖 使用说明</a>
+      </div>
+      <div class="hero-kicker">白事专用账本 · 账房先生和主家一起用</div>
+      <div class="hero-title">办白事记账，不坏账</div>
+      <div class="hero-sub">记账人记一笔，主家手机上立刻看得见。礼金、采购、回礼红包、香烟自动对账，事情办完直接打礼单和总结算单。</div>
+      <div class="usp">
+        <div><b>📱 手机 · 平板 · 电脑</b><span>跨平台无缝衔接，换个设备接着记，谁在场谁都能看</span></div>
+        <div><b>🧾 一笔不差账</b><span>礼金支出自动算，家属每天点一下确认，账当面结清</span></div>
+        <div><b>🔒 办完一键清空</b><span>账目和小票全部删除，一分不留，主家最放心</span></div>
+      </div>
+    </div>
+      <ul class="feature feat-block">
+        <li><b>随礼一笔不漏</b><span>个人、单位团体、花圈、礼炮花圈分开记，谁随了多少当场能查</span></li>
+        <li><b>采购有凭有据</b><span>超市小票拍一张就存下，忘了拍事后也能补，对账不扯皮</span></li>
+        <li><b>大额要主家点头</b><span>超过设定金额自动挂起，家属同意才算支出，杜绝糊涂账</span></li>
+        <li><b>香烟心里有数</b><span>入库、领用、余量自动算，剩几包一目了然，不够不让领</span></li>
+        <li><b>一分钟出单</b><span>礼单、支出采购、总结算单直接打印，Excel 一键导出</span></li>
+        <li><b>一人记，全家看</b><span>记账人能改、家属只能看，谁动了哪一笔都留痕</span></li>
+      </ul>
+      <div class="feat-more" data-feat-more>查看其余 3 条功能 ▾</div>
+
+      <div class="safety-block">
+        <div class="safety-h"><span class="safety-ico">🔒</span>数据安全，是我们最看重的事</div>
+        <div class="safety-body">
+          账本按户隔离，别人搜不到也进不来；<b>白事办完点「删除账本」，所有账目和小票照片（含云端原图）一起永久删除，一分不留。</b>
+          想留档就先把 Excel 导出来，再清空。
+        </div>
+      </div>
+
+      <div class="trial-box trial-block">
+        <div class="trial-title">🎯 先试用，不用注册</div>
+        <div class="trial-btns">
+          <button class="btn btn-primary" type="button" data-trial="jz">以「记账人」身份试用</button>
+          <button class="btn" type="button" data-trial="js">以「家属」身份试用</button>
+        </div>
+        <div class="trial-hint">试用账本是公开的，数据仅供演示，请别填真实姓名和金额。</div>
+      </div>
+
+      <div class="qr-row qr-block">
+        <div class="qr-box">
+          <img src="/img/wx-qr.png" alt="管理员微信二维码"
+               onload="this.parentNode.classList.add('has-img')"
+               onerror="this.style.display='none';this.parentNode.querySelector('.qr-ph').style.display='flex'" />
+          <div class="qr-ph" style="display:none">二维码</div>
+        </div>
+        <div class="qr-txt">
+          <div class="qr-h">想正式用？</div>
+          <div>微信扫码加管理员，申请一个<b>推荐码</b>，凭码 1 分钟开通属于你家的账本。</div>
+          <div class="qr-note">开通后账号密码自己保管，数据只有你家能看，永久保留。</div>
+        </div>
+      </div>
+
     <div class="auth-card">
-      <h1>白事账务</h1>
-      <div class="sub">一 家 一 账 · 独 立 隔 离</div>
+      <h1>登 录</h1>
+      <div class="sub">已开通的账号在这里登录</div>
       <div class="divider"></div>
       <div class="field">
         <label>账号</label>
@@ -97,32 +161,216 @@ function renderLogin() {
       </div>
       <button class="btn btn-primary btn-block" id="lg-btn" style="margin-top:6px">登 录</button>
       <div class="foot">
-        首次登录密码与账号一致 · 忘记密码请联系系统管理员<br />
-        <a href="#/register">我有推荐码，申请开通 →</a>
+        首次登录密码与账号一致 · 忘记密码请联系客服<br />
+        <a href="#/register">我有推荐码，申请开通 →</a><br />
+        <a href="#/help">使用说明 →</a>
       </div>
     </div>
   </div>`;
-  const go = async () => {
-    const u = $('#lg-user').value.trim();
-    const p = $('#lg-pw').value;
-    if (!u || !p) return toast('请填写账号与密码');
+
+  const doLogin = async (u, p) => {
     try {
       $('#lg-btn').textContent = '登录中…';
-      await api('/api/login', { method: 'POST', body: { username: u, password: p } });
+      const k = new URLSearchParams(location.search).get('k') || '';
+      await api('/api/login', { method: 'POST', body: { username: u, password: p, admin_key: k } });
+      // 管理员密钥不留在地址栏
+      if (k) history.replaceState(null, '', location.pathname + location.hash);
       await boot();
+      return true;
     } catch (e) {
       toast(e.message);
       $('#lg-btn').textContent = '登 录';
+      return false;
     }
   };
+  const go = () => {
+    const u = $('#lg-user').value.trim();
+    const p = $('#lg-pw').value;
+    if (!u || !p) return toast('请填写账号与密码');
+    doLogin(u, p);
+  };
   $('#lg-btn').onclick = go;
+  const fm = $('[data-feat-more]');
+  if (fm)
+    fm.onclick = () => {
+      const w = $('.login-wrap');
+      const open = w.classList.toggle('feat-open');
+      fm.textContent = open ? '收起 ▴' : '查看其余 3 条功能 ▾';
+    };
   $('#lg-pw').onkeydown = (e) => {
     if (e.key !== 'Enter') return;
     e.preventDefault();
     go();
   };
+  $$('[data-trial]').forEach((b) => {
+    const label = b.textContent;
+    b.onclick = async () => {
+      const who = b.dataset.trial === 'js' ? DEMO_ACCOUNTS.js : DEMO_ACCOUNTS.jz;
+      b.textContent = '正在进入…';
+      const okGo = await doLogin(who, who);
+      if (!okGo) b.textContent = label;
+    };
+  });
 
   if (routeFromHash() === 'register') renderRegister();
+}
+
+/* ---------- 使用说明 ---------- */
+function helpHtml() {
+  const sec = (id, title, inner) => `<section class="help-sec" id="help-${id}"><h2>${title}</h2>${inner}</section>`;
+  const ul = (arr) => `<ul class="help-list">${arr.map((x) => `<li>${x}</li>`).join('')}</ul>`;
+  return `
+  <div class="help-toc">
+    <b>目录</b>
+    <a href="javascript:void 0" data-jump="help-what">这是什么</a>
+    <a href="javascript:void 0" data-jump="help-account">账号与权限</a>
+    <a href="javascript:void 0" data-jump="help-start">三分钟上手</a>
+    <a href="javascript:void 0" data-jump="help-gift">记礼金</a>
+    <a href="javascript:void 0" data-jump="help-exp">记支出</a>
+    <a href="javascript:void 0" data-jump="help-rp">回礼红包</a>
+    <a href="javascript:void 0" data-jump="help-cig">香烟台账</a>
+    <a href="javascript:void 0" data-jump="help-day">每日核算</a>
+    <a href="javascript:void 0" data-jump="help-print">打印与导出</a>
+    <a href="javascript:void 0" data-jump="help-faq">常见问题</a>
+  </div>
+  ${sec(
+    'what',
+    '一、这是什么',
+    `<p>给农村、县城办白事用的记账工具。<b>一次白事 = 一个账本（一个事件码）</b>，不同人家的账完全隔离。</p>
+     ${ul([
+       '记账人（一般是账房先生或管事的人）负责记每一笔礼金和支出。',
+       '家属拿着自己的账号随时看账，不用问人，也不用等到晚上对账。',
+       '金额、花圈数、回礼红包数、香烟余量都是自动算的，不用拿计算器。',
+     ])}`
+  )}
+  ${sec(
+    'account',
+    '二、账号与权限',
+    `<p>一个账本配两个账号，密码默认和账号一样：</p>
+     ${ul([
+       '<b>记账人</b>（账号形如 <code>JZ-事件码-01</code>）：能记礼金、记支出、补小票、管香烟、提交日结。',
+       '<b>家属</b>（账号形如 <code>JS-事件码-01</code>）：<b>只能看，不能改</b>，但可以做三件事——确认当日账、审批大额支出、确认删除。',
+       '同一账号可以在手机、平板、电脑同时登录，家里人一起看很方便。',
+       '正式账号登录后可以自己改密码（试用账号不行，密码统一由管理员维护）。',
+     ])}
+     <div class="help-tip">建议：第一天就把密码改掉，改成只有自己知道。</div>`
+  )}
+  ${sec(
+    'start',
+    '三、三分钟上手',
+    `${ul([
+      '打开网址登录（或点登录页的「以记账人身份试用」）。',
+      '进「支出/采购」，点 <b>＋ 记一笔支出</b>，填用途、物品、金额、采购人，能拍小票就拍一张。',
+      '进「收入/礼金」，点 <b>＋ 记一笔礼金</b>，填姓名、金额，有人要回礼红包就勾「已回红包」填几个。',
+      '晚上点「每日核算」，挑当天那一行<b>提交</b>；家属在自己手机上点<b>确认</b>，这一天就锁定了。',
+      '事情办完，进「导出与设置」，导出 Excel、打印礼单和总结算单。',
+    ])}`
+  )}
+  ${sec(
+    'gift',
+    '四、记礼金',
+    `${ul([
+      '<b>个人随礼</b>：填姓名、金额，选现金或微信。',
+      '<b>单位／团体随礼</b>：先填单位名，再选两种记法——<br>·「单人」= 每个人各自填金额（5 个人 5 个数，合计自动加）；<br>·「共金额」= 只登记名字，整包填一个总数（5 人共 1000，就填一次 1000）。',
+      '<b>回礼红包</b>：勾上「已回红包」，填回了几个，这几个会按「单个红包金额」算进支出，不用再单独记一笔支出。',
+      '<b>花圈</b>：勾「送了花圈」填个数，会统计到总览的花圈卡。',
+      '<b>礼炮花圈折价</b>：单位一共给 1000，其中 200 买了鞭炮，那就勾「礼炮花圈不计礼金」，现金只填 800、折价填 200。这样礼金合计只算 800，另外 200 单独统计、不混进现金。',
+      '支持语音登记：说「张三 500 现金」就自动填好，说完核对一下再保存。',
+    ])}`
+  )}
+  ${sec(
+    'exp',
+    '五、记支出',
+    `${ul([
+      '一次买多样就加行：每行填物品、单位、数量、单价，行总价自动算，最后整笔合计。',
+      '用途分类可以选（祭祀用品、灵堂搭建、瓜子水果、棋牌纸笔、酒水香烟、烟火鞭炮、食材配料、人情工资），方便事后看钱花在哪。',
+      '<b>发票照片</b>：可以拍纸质小票，也可以从相册选，最多 6 张，上传有进度条，传错了点图上的 ✕ 删掉。',
+      '<b>忘了拍照</b>：事后点这一笔 → 「📷 补拍小票」即可。<b>一次买了好几样、当时都没拍</b>，用支出页顶部的「🖼 批量补小票」：勾选那几笔 → 选一张小票 → 一次贴到所有笔上。',
+      '以前上传过但没保存成功的照片，点补拍弹层里的「🔎 从最近上传的照片里找」能捞回来。',
+    ])}`
+  )}
+  ${sec(
+    'rp',
+    '六、回礼红包',
+    `<p>先在「回礼/红包」页设两个数：<b>单个红包金额</b>（如 20 元）和<b>红包总数</b>（如 600 个）。</p>
+     ${ul([
+       '之后记礼金时勾「已回红包」填个数，就从这 600 个里扣，同时按 20 元/个计入支出合计。',
+       '红包不够了，把「红包总数」改大再保存，已发个数不变，进度条自动重算。',
+       '单独给帮忙人员的红包，不要再走这里，直接记「支出/采购」，用途选「人情工资」。',
+     ])}
+     <div class="help-tip">注意：改「单个红包金额」会连带改变之前所有勾过回礼红包那几天的支出金额。要改请等账都核完再改，或先解锁已确认的日期。</div>`
+  )}
+  ${sec(
+    'cig',
+    '七、香烟台账',
+    `${ul([
+      '先「入库」：填品牌和数量，如果填了金额，会自动记一笔「酒水香烟」支出。',
+      '办事情时「领用」：填领几包、谁领的、给谁抽。',
+      '余量 = 入库 − 已确认领用 − 待家属确认，库存不够会直接拦住，并告诉你最多还能领几包。',
+      '在「导出与设置」里可以打开「香烟领取审批」，之后每次领用都要家属同意才算数。',
+    ])}`
+  )}
+  ${sec(
+    'day',
+    '八、每日核算（最关键的一步）',
+    `${ul([
+      '记完当天，进「每日核算」点当天那行<b>提交</b>，系统会把这天的礼金、支出固定成一份快照。',
+      '家属在自己账号里点<b>确认</b>，这天就<b>锁定</b>了，记账人再想改要先申请解锁、家属同意才行。',
+      '家属觉得不对，可以点<b>有异议</b>并写原因，记账人改完再提交一次。',
+      '每天核一次，最后总账就不会打架；拖到最后一起核，错在哪天就找不出来了。',
+    ])}`
+  )}
+  ${sec(
+    'print',
+    '九、打印与导出',
+    `${ul([
+      '<b>导出 Excel</b>：五个表——支出明细、收入明细、每日汇总、香烟台账、香烟领用，可直接给家属或存档。',
+      '<b>打印礼单</b>：按日期列出所有随礼人，单位团体的名字合在一格里用括号括起来；含花圈与礼炮花圈记录。',
+      '<b>打印支出采购</b>：所有采购明细，含回礼红包的个数和金额。',
+      '<b>打印总结算单</b>：礼金、支出、结余、回礼红包、香烟、花圈一张纸看全，给主家过目签字用。',
+    ])}`
+  )}
+  ${sec(
+    'faq',
+    '十、常见问题',
+    `<div class="help-faq">
+      <div><b>忘记密码了？</b>联系客服，管理员可以帮你重置成账号本身。</div>
+      <div><b>记错了能改吗？</b>当天没被家属确认，直接点那一笔「修改」；已经确认的日子要先申请解锁。</div>
+      <div><b>记错了能删吗？</b>不要删，点「作废」并写原因，作废的记录不参与合计，但留痕，事后查得到。</div>
+      <div><b>大额支出为什么没进合计？</b>超过了设定的审批阈值，在等家属同意，总览顶部会有提示。</div>
+      <div><b>小票照片点不开？</b>点一下图就会在当前页放大，再点一下任意位置关闭。</div>
+      <div><b>试用数据能带走吗？</b>不能。试用账本是公共的，随时可能被清空，正式数据请申请开通后用新账本记。</div>
+    </div>`
+  )}`;
+}
+
+function bindHelpToc() {
+  $$('[data-jump]').forEach((a) => {
+    a.onclick = () => {
+      const el = document.getElementById(a.dataset.jump);
+      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    };
+  });
+}
+
+async function renderHelp() {
+  const inner = helpHtml();
+  if (!S.me) {
+    $('#app').innerHTML = `<div class="auth-wrap help-page">
+      <div class="help-shell">
+        <div class="help-head">
+          <div class="hero-logo">白事账务 · 使用说明</div>
+          <a class="hero-help" href="#/">← 返回登录</a>
+        </div>
+        ${inner}
+      </div>
+    </div>`;
+    bindHelpToc();
+    return;
+  }
+  await viewShell('使用说明');
+  $('#content').innerHTML = `<div class="card help-card">${inner}</div>`;
+  bindHelpToc();
 }
 
 /* ---------- 注册（推荐码开通） ---------- */
@@ -201,11 +449,14 @@ function navHtml() {
   if (S.me.role === 'admin') {
     return `<div class="nav-item ${S.route === 'admin' ? 'active' : ''}" data-nav="admin"><span class="ico">⚙</span>系统管理</div>`;
   }
-  return NAV.map((n) => {
-    let extra = '';
-    if (n.k === 'days' && S.todo.days > 0) extra = ` <span class="badge" style="background:var(--accent);color:#fff;border-color:var(--accent)">${S.todo.days}</span>`;
-    return `<div class="nav-item ${S.route === n.k ? 'active' : ''}" data-nav="${n.k}"><span class="ico">${n.ico}</span>${n.label}${extra}</div>`;
-  }).join('');
+  return (
+    NAV.map((n) => {
+      let extra = '';
+      if (n.k === 'days' && S.todo.days > 0) extra = ` <span class="badge" style="background:var(--accent);color:#fff;border-color:var(--accent)">${S.todo.days}</span>`;
+      return `<div class="nav-item ${S.route === n.k ? 'active' : ''}" data-nav="${n.k}"><span class="ico">${n.ico}</span>${n.label}${extra}</div>`;
+    }).join('') +
+    `<div class="nav-item ${S.route === 'help' ? 'active' : ''}" data-nav="help"><span class="ico">?</span>使用说明</div>`
+  );
 }
 
 function shellHtml(inner, title) {
@@ -234,6 +485,7 @@ function shellHtml(inner, title) {
       <div class="foot">
         <div>${roleTxt}：${esc(S.me.username)}</div>
         <div style="margin-top:8px"><a href="javascript:void 0" data-logout>退出登录</a></div>
+        <div class="ver">白事账务 ${APP_VER}</div>
       </div>
     </aside>
     <div class="main">
@@ -245,7 +497,9 @@ function shellHtml(inner, title) {
         <span class="badge ${roleCls}">${roleTxt}</span>
         <button class="btn btn-sm no-print" data-logout style="min-height:32px;padding:4px 10px">退出</button>
       </header>
+      ${S.me && S.me.demo ? `<div class="demo-bar">🧪 <b>试用账本</b> · 这是公开的演示数据，谁都能改，别填真实姓名和金额。<a href="#/help" data-nav="help">看使用说明 →</a></div>` : ''}
       <main class="content" id="content">${inner}</main>
+      <div class="ver-line">白事账务 ${APP_VER}</div>
     </div>
     <nav class="tabbar">${tabs}</nav>
   </div>`;
@@ -284,6 +538,7 @@ function render() {
     cigs: renderCigs,
     days: renderDays,
     export: renderExport,
+    help: renderHelp,
   };
   const fn = map[S.route] || renderHome;
   fn();
@@ -477,6 +732,10 @@ async function renderHome(silent) {
   S.todo.approvals = d.todo_approvals.length;
   S.caseInfo = { ...(S.caseInfo || {}), ...d.case };
   const st = d.stats;
+  const expOk = (d.today_expenses || []).filter((x) => x.status === 'normal');
+  const expVoid = (d.today_expenses || []).length - expOk.length;
+  const giftOk = (d.today_gifts || []).filter((x) => x.status === 'normal');
+  const giftVoid = (d.today_gifts || []).length - giftOk.length;
   const isWriter = S.me.role === 'bookkeeper';
   const isFam = S.me.role === 'family';
 
@@ -557,15 +816,15 @@ async function renderHome(silent) {
 
     <div class="card">
       <div class="card-head"><h3>今日支出</h3><a href="#/expenses" data-nav="expenses" class="muted">全部 →</a></div>
-      <div class="day-sub">${shortDate(d.today)} · ${(d.today_expenses || []).length} 笔 · ${money((d.today_expenses || []).reduce((s2, x) => s2 + (x.status === 'normal' ? x.total_cents : 0), 0))}</div>
-      <div class="list scroll-y">
+      <div class="day-sub">${shortDate(d.today)} · ${expOk.length} 笔${expVoid ? `（${expVoid} 笔已作废）` : ''} · ${money(expOk.reduce((s2, x) => s2 + x.total_cents, 0))}</div>
+      <div class="list scroll-y fade-y">
         ${
           (d.today_expenses || []).length
             ? d.today_expenses
                 .map(
                   (x, i) => `<div class="row"><span class="row-no">${i + 1}</span><div class="grow"><div class="t">${esc(x.item_name)}</div>
                 <div class="s">${x.buyer ? esc(x.buyer) : '未填采购人'}${x.status === 'pending' ? ' <span class="tag pending">待审批</span>' : ''}${x.status === 'void' ? ' <span class="tag void">作废</span>' : ''}</div></div>
-                <div class="amt out">${money(x.total_cents)}</div></div>`
+                <div class="amt out${x.status === 'void' ? ' dim' : ''}">${money(x.total_cents)}</div></div>`
                 )
                 .join('')
             : `<div class="empty" style="padding:22px"><div class="big">－</div>今天还没有支出</div>`
@@ -576,8 +835,8 @@ async function renderHome(silent) {
 
     <div class="card">
       <div class="card-head"><h3>今日随礼</h3><a href="#/gifts" data-nav="gifts" class="muted">全部 →</a></div>
-      <div class="day-sub">${shortDate(d.today)} · ${(d.today_gifts || []).length} 笔 · ${money((d.today_gifts || []).reduce((s2, x) => s2 + (x.status === 'normal' ? x.total_cents : 0), 0))}</div>
-      <div class="list scroll-y">
+      <div class="day-sub">${shortDate(d.today)} · ${giftOk.length} 笔${giftVoid ? `（${giftVoid} 笔已作废）` : ''} · ${money(giftOk.reduce((s2, x) => s2 + x.total_cents, 0))}</div>
+      <div class="list scroll-y fade-y">
         ${
           (d.today_gifts || []).length
             ? d.today_gifts
@@ -585,8 +844,8 @@ async function renderHome(silent) {
                   (x, i) => `<div class="row"><span class="row-no">${i + 1}</span><div class="grow"><div class="t">${esc(
                     x.type === 'group' ? x.group_name : x.first_name || '—'
                   )}${x.type === 'group' ? ` <span class="tag">${x.member_count}人</span>` : ''}</div>
-                <div class="s">${payLabel(x.pay_method)}${x.packet_count ? ' · 回礼红包 ' + x.packet_count + ' 个' : ''}${x.wreath_cents ? ' · <span class="hl-wreath">礼炮花圈 ' + money(x.wreath_cents) + ' 不计现金</span>' : ''}</div></div>
-                <div class="amt in">${money(x.total_cents)}</div></div>`
+                <div class="s">${payLabel(x.pay_method)}${x.packet_count ? ' · 回礼红包 ' + x.packet_count + ' 个' : ''}${x.wreath_cents ? ' · <span class="hl-wreath">礼炮花圈 ' + money(x.wreath_cents) + ' 不计现金</span>' : ''}${x.status === 'void' ? ' <span class="tag void">作废</span>' : ''}</div></div>
+                <div class="amt in${x.status === 'void' ? ' dim' : ''}">${money(x.total_cents)}</div></div>`
                 )
                 .join('')
             : `<div class="empty" style="padding:22px"><div class="big">＋</div>今天还没有随礼</div>`

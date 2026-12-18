@@ -137,3 +137,42 @@ async function uploadImage(file) {
   const r = await api('/api/upload', { method: 'POST', body: fd });
   return r.key;
 }
+
+/**
+ * 带进度的上传：先压缩（回调 onProgress(0, 'compress')），再用 XHR 传，回调真实百分比。
+ * onProgress(pct 0~1, stage: 'compress' | 'upload')
+ */
+async function uploadImageProgress(file, onProgress) {
+  onProgress && onProgress(0, 'compress');
+  const small = await compressImage(file);
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', '/api/upload', true);
+    xhr.withCredentials = true;
+    xhr.upload.onprogress = (e) => {
+      if (e.lengthComputable && onProgress) onProgress(Math.min(0.99, e.loaded / e.total), 'upload');
+    };
+    xhr.onload = () => {
+      let j = {};
+      try {
+        j = JSON.parse(xhr.responseText);
+      } catch {}
+      if (xhr.status >= 200 && xhr.status < 300 && j.ok) {
+        onProgress && onProgress(1, 'upload');
+        resolve(j.key);
+      } else if (xhr.status === 401) {
+        if (typeof S !== 'undefined') {
+          S.me = null;
+          renderLogin();
+        }
+        reject(new Error('登录已过期'));
+      } else {
+        reject(new Error(j.error || '上传失败'));
+      }
+    };
+    xhr.onerror = () => reject(new Error('网络不稳定，上传失败，请重试'));
+    const fd = new FormData();
+    fd.append('file', small);
+    xhr.send(fd);
+  });
+}

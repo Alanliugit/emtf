@@ -666,11 +666,12 @@ table.print-table td.num, table.print-table th.num { text-align: right; font-var
 /* ---- 桌面两栏 ---- */
 @media (min-width: 960px) {
   .login-wrap {
-    display: flex; align-items: flex-start; gap: 46px;
-    max-width: 1120px; margin: 0 auto;
+    display: flex; align-items: center; justify-content: center; gap: 46px;
+    max-width: 1120px; margin: 0 auto; width: 100%;
   }
+  .login-wrap .lg-left, .login-wrap .lg-card { align-self: center; }
   .login-wrap .lg-left { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 18px; }
-  .login-wrap .lg-card { flex: 0 0 392px; width: 392px; max-width: 392px; align-self: flex-start; margin: 0; }
+  .login-wrap .lg-card { flex: 0 0 392px; width: 392px; max-width: 392px; align-self: center; margin: 0; }
 }
 
 /* ---- 手机单栏：注意 align-items 必须 stretch，否则子项会收缩 ---- */
@@ -694,3 +695,7 @@ table.print-table td.num, table.print-table th.num { text-align: right; font-var
   .sidebar .brand .carve-ring { width: 80px; height: 80px; }
   .sidebar .brand .carve-ring .carve { font-size: 50px; }
 }
+
+/* v0.32 左列文案与卡片内文字左右对齐 */
+.login-wrap .hero-head { padding-left: 16px; padding-right: 16px; }
+.login-wrap .hero-head .usp { margin-left: -16px; margin-right: -16px; }

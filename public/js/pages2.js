@@ -284,6 +284,7 @@ async function renderExport(silent) {
   const content = $('#content');
   if (!content) return;
   const c = S.caseInfo || {};
+  const isDemo = !!(S.me && S.me.demo);
   const canDelete = isWriter() && c.status !== 'delete_pending';
   content.innerHTML = `
     <div class="card">
@@ -341,12 +342,18 @@ async function renderExport(silent) {
     <div class="card" style="border-color:#f0d3d0">
       <div class="card-head"><h3 style="color:#a02121">危险区</h3></div>
       <div class="muted" style="line-height:1.7">
-        白事办完后，可一键删除本案件的全部数据：账目、发票照片、账号、操作记录全部清除，删除后无法恢复。
-        ${c.status === 'delete_pending' ? '<br><b style="color:#a02121">记账人已发起删除，等待家属确认。</b>' : ''}
+        ${
+          isDemo
+            ? '试用展示版是公开的演示数据，<b>不提供删除功能</b>。正式开通自己的账本后，可在这里一键删除全部数据。'
+            : `白事办完后，可一键删除本案件的全部数据：账目、发票照片、账号、操作记录全部清除，删除后无法恢复。
+        ${c.status === 'delete_pending' ? '<br><b style="color:#a02121">记账人已发起删除，等待家属确认。</b>' : ''}`
+        }
       </div>
       <div class="btn-row" style="margin-top:12px">
         ${
-          isWriter()
+          isDemo
+            ? `<button class="btn btn-danger" data-del disabled>试用展示版不能删除数据</button>`
+            : isWriter()
             ? `<button class="btn btn-danger" data-del ${c.status === 'delete_pending' ? 'disabled' : ''}>${c.status === 'delete_pending' ? '已发起，等待家属确认' : '发起删除全部数据'}</button>`
             : `<button class="btn btn-danger" data-del ${c.status === 'delete_pending' ? '' : 'disabled'}>${c.status === 'delete_pending' ? '确认删除（家属）' : '需记账人先发起删除'}</button>`
         }
@@ -389,7 +396,10 @@ async function renderExport(silent) {
         toast(e.message);
       }
     };
-  $('[data-del]').onclick = () => openDeleteFlow();
+  $('[data-del]').onclick = () => {
+    if (isDemo) return toast('试用展示版不能删除数据，正式开通后可自行管理');
+    openDeleteFlow();
+  };
 }
 
 function openDeleteFlow() {

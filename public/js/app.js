@@ -16,7 +16,7 @@ const S = {
 const WX_QR =
   'data:image/png;base64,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';
 
-const APP_VER = 'v0.30';
+const APP_VER = 'v0.31';
 
 const NAV = [
   { k: 'home', label: '总览', short: '总览', ico: '⌂' },
@@ -92,10 +92,22 @@ const DEMO_ACCOUNTS = { jz: 'JZ-BRFFZ-01', js: 'JS-BRFFZ-01' };
 
 function renderLogin() {
   clearInterval(S.tick);
+  clearInterval(S.slide);
   S.me = null;
   S.route = 'login';
+  const feats = [
+    ['随礼一笔不漏', '个人、单位团体、花圈、礼炮花圈分开记'],
+    ['采购有凭有据', '小票拍一张就存下，忘了还能补拍'],
+    ['大额要主家点头', '超阈值自动挂起，家属同意才算支出'],
+    ['香烟心里有数', '入库、领用、余量自动算，剩几包一目了然'],
+    ['一分钟出单', '礼单、支出采购、总结算单直接打印'],
+    ['一人记，全家看', '记账人能改、家属只能看，改动都留痕'],
+  ];
+  const fcard = (a) => `<div class="fcard"><b>${a[0]}</b><span>${a[1]}</span></div>`;
+
   $('#app').innerHTML = `
   <div class="auth-wrap login-wrap">
+    <div class="lg-left">
     <div class="hero-head">
       <div class="hero-top">
         <div class="hero-logo">白事账务</div>
@@ -110,46 +122,17 @@ function renderLogin() {
         <div><b>🔒 办完一键清空</b><span>账目和小票全部删除，一分不留，主家最放心</span></div>
       </div>
     </div>
-      <ul class="feature feat-block">
-        <li><b>随礼一笔不漏</b><span>个人、单位团体、花圈、礼炮花圈分开记，谁随了多少当场能查</span></li>
-        <li><b>采购有凭有据</b><span>超市小票拍一张就存下，忘了拍事后也能补，对账不扯皮</span></li>
-        <li><b>大额要主家点头</b><span>超过设定金额自动挂起，家属同意才算支出，杜绝糊涂账</span></li>
-        <li><b>香烟心里有数</b><span>入库、领用、余量自动算，剩几包一目了然，不够不让领</span></li>
-        <li><b>一分钟出单</b><span>礼单、支出采购、总结算单直接打印，Excel 一键导出</span></li>
-        <li><b>一人记，全家看</b><span>记账人能改、家属只能看，谁动了哪一笔都留痕</span></li>
-      </ul>
-      <div class="feat-more" data-feat-more>查看其余 3 条功能 ▾</div>
 
-      <div class="safety-block">
-        <div class="safety-h"><span class="safety-ico">🔒</span>数据安全，是我们最看重的事</div>
-        <div class="safety-body">
-          账本按户隔离，别人搜不到也进不来；<b>白事办完点「删除账本」，所有账目和小票照片（含云端原图）一起永久删除，一分不留。</b>
-          想留档就先把 Excel 导出来，再清空。
-        </div>
+    <div class="feat-slider">
+      <div class="settitle">更多功能 <span>共 6 项</span></div>
+      <div class="slider">
+        <div class="set">${feats.slice(0, 3).map(fcard).join('')}</div>
+        <div class="set alt">${feats.slice(3).map(fcard).join('')}</div>
       </div>
-
-      <div class="trial-box trial-block">
-        <div class="trial-title">🎯 先试用，不用注册</div>
-        <div class="trial-btns">
-          <button class="btn btn-primary" type="button" data-trial="jz">以「记账人」身份试用</button>
-          <button class="btn" type="button" data-trial="js">以「家属」身份试用</button>
-        </div>
-        <div class="trial-hint">试用账本是公开的，数据仅供演示，请别填真实姓名和金额。</div>
-      </div>
-
-      <div class="qr-row qr-block">
-        <div class="qr-box">
-          <img src="${WX_QR}" alt="管理员微信二维码" onload="this.parentNode.classList.add('has-img')" />
-          <div class="qr-ph" style="display:none">二维码</div>
-        </div>
-        <div class="qr-txt">
-          <div class="qr-h">想正式用？</div>
-          <div>微信扫码加管理员，申请一个<b>推荐码</b>，凭码 1 分钟开通属于你家的账本。</div>
-          <div class="qr-note">开通后账号密码自己保管，数据只有你家能看，永久保留。</div>
-        </div>
-      </div>
-
-    <div class="auth-card">
+      <div class="dots"><i class="on"></i><i></i></div>
+    </div>
+    </div>
+    <div class="auth-card lg-card">
       <h1>登 录</h1>
       <div class="sub">已开通的账号在这里登录</div>
       <div class="divider"></div>
@@ -161,27 +144,51 @@ function renderLogin() {
         <label>密码</label>
         <input class="input" id="lg-pw" type="password" placeholder="初始密码与账号相同" autocomplete="current-password" />
       </div>
-      <button class="btn btn-primary btn-block" id="lg-btn" style="margin-top:6px">登 录</button>
+      <label class="agree" for="lg-agree">
+        <input type="checkbox" id="lg-agree" />
+        <span>已仔细阅读并同意 <a href="javascript:void 0" data-doc="terms">《服务条款》</a><a href="javascript:void 0" data-doc="privacy">《用户隐私政策》</a></span>
+      </label>
+      <button class="btn btn-primary btn-block" id="lg-btn" disabled>登 录</button>
+
+      <div class="demo-sec">
+        <div class="demo-h">或者先看看 → <b>试用展示（demo）</b></div>
+        <div class="trial-btns">
+          <button class="btn" type="button" data-trial="jz">以「记账人」身份试用</button>
+          <button class="btn" type="button" data-trial="js">以「家属」身份试用</button>
+        </div>
+        <div class="demo-note">试用账本是公开的演示数据，任何人都能改，请别填真实姓名和金额</div>
+      </div>
+
       <div class="foot">
         首次登录密码与账号一致 · 忘记密码请联系客服<br />
-        <a href="#/register">我有推荐码，申请开通 →</a><br />
-        <a href="#/help">使用说明 →</a>
+        <a href="#/register"><b>免费开通账号使用 →</b></a>
       </div>
     </div>
+
   </div>`;
+
+  const agree = $('#lg-agree');
+  const btn = $('#lg-btn');
+  const syncAgree = () => { btn.disabled = !agree.checked; };
+  agree.onchange = syncAgree;
+  syncAgree();
+
+  $$('[data-doc]').forEach((a) => { a.onclick = () => openDoc(a.dataset.doc); });
 
   const doLogin = async (u, p) => {
     try {
-      $('#lg-btn').textContent = '登录中…';
+      btn.textContent = '登录中…';
       const k = new URLSearchParams(location.search).get('k') || '';
       await api('/api/login', { method: 'POST', body: { username: u, password: p, admin_key: k } });
       // 管理员密钥不留在地址栏
       if (k) history.replaceState(null, '', location.pathname + location.hash);
+      clearInterval(S.slide);
       await boot();
       return true;
     } catch (e) {
       toast(e.message);
-      $('#lg-btn').textContent = '登 录';
+      btn.textContent = '登 录';
+      syncAgree();
       return false;
     }
   };
@@ -189,20 +196,19 @@ function renderLogin() {
     const u = $('#lg-user').value.trim();
     const p = $('#lg-pw').value;
     if (!u || !p) return toast('请填写账号与密码');
+    if (!agree.checked) return toast('请先阅读并勾选同意《服务条款》《用户隐私政策》');
     doLogin(u, p);
   };
-  $('#lg-btn').onclick = go;
-  const fm = $('[data-feat-more]');
-  if (fm)
-    fm.onclick = () => {
-      const w = $('.login-wrap');
-      const open = w.classList.toggle('feat-open');
-      fm.textContent = open ? '收起 ▴' : '查看其余 3 条功能 ▾';
-    };
+  btn.onclick = go;
   $('#lg-pw').onkeydown = (e) => {
     if (e.key !== 'Enter') return;
     e.preventDefault();
     go();
+  };
+  $('#lg-user').onkeydown = (e) => {
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    $('#lg-pw').focus();
   };
   $$('[data-trial]').forEach((b) => {
     const label = b.textContent;
@@ -214,7 +220,72 @@ function renderLogin() {
     };
   });
 
+  // 功能卡：两组每 2 秒轮播
+  const sl = $('.login-wrap .slider');
+  if (sl) {
+    let i = 0;
+    S.slide = setInterval(() => {
+      if (!document.body.contains(sl)) { clearInterval(S.slide); return; }
+      i = i ? 0 : 1;
+      sl.classList.toggle('show-b', i === 1);
+      $$('.login-wrap .dots i').forEach((d, k) => d.classList.toggle('on', k === i));
+    }, 2000);
+  }
+
   if (routeFromHash() === 'register') renderRegister();
+}
+
+/* ---------- 服务条款 / 隐私政策 ---------- */
+const DOCS = {
+  terms: {
+    title: '服务条款',
+    updated: '2026-12-19',
+    items: [
+      '本服务是白事记账辅助工具，只提供记录、加总、统计、导出与打印功能，不构成法律、财务或审计凭证。',
+      '账号由管理员发放，一次事件对应一个账本、一个账本对应记账人与家属两个账号。请勿转借他人使用，首次登录后建议各自修改密码。',
+      '<b>数据由用户自行负责备份。</b>平台不承诺数据永不丢失；因设备故障、浏览器清理缓存、网络中断、云服务商故障或用户误操作（含删除账本、清空数据）导致的数据丢失或损坏，平台不承担赔偿责任。建议每天核算后导出一份 Excel 留档。',
+      '礼金、支出、库存等全部数据由用户录入，系统仅按录入内容计算，因录入错误造成的差错由用户自行承担。',
+      '<b>删除账本不可恢复。</b>账目、小票照片、账号与操作记录将一并永久删除，删除前请先导出留档。',
+      '试用账本为公开的演示数据，任何人可修改或清空，<b>禁止填入真实姓名、金额等敏感信息</b>。',
+      '服务可能因维护、升级或云服务调整而暂停，会尽量提前通知，不承诺永久免费或永久可用。',
+      '禁止将本服务用于违法用途，禁止尝试访问他人账本、攻击或干扰系统运行。',
+      '本条款适用中华人民共和国法律；条款如有更新将在本页公布，继续使用视为接受更新后的条款。',
+    ],
+  },
+  privacy: {
+    title: '用户隐私政策',
+    updated: '2026-12-19',
+    items: [
+      '<b>我们收集：</b>账号与加密后的密码、逝者姓名、家属联系人、礼金与支出记录、小票照片、操作日志、登录时间与 IP。',
+      '<b>用途：</b>仅用于记账、核对、统计、打印与账号安全校验，不做任何营销推送，不用于任何其他目的。',
+      '<b>数据存放：</b>账目与照片存放在加密的云端服务器，仅本账本的两个账号可访问；平台按行业常规做访问控制与备份，但不承诺绝对不出现故障。',
+      '<b>可见范围：</b>同一账本的两个账号互相可见；系统管理员只能看到账号与案件状态，看不到账目金额。',
+      '<b>不共享：</b>不向任何第三方出售、出租或共享你的数据，除法律法规要求或司法机关依法调取。',
+      '<b>保留与删除：</b>账本存在期间保留；删除账本时账目与照片同步删除；云端备份可能在短期内留存后自动清除。',
+      '<b>你的权利：</b>可自行修改密码、导出全部数据、随时删除账本。',
+      '未成年人请在监护人指导下使用本服务。',
+    ],
+  },
+};
+
+function openDoc(key) {
+  const d = DOCS[key];
+  if (!d) return;
+  sheet({
+    title: `《${d.title}》`,
+    wide: true,
+    body: `<div class="doc-hint">最后更新 ${d.updated} · 白事账务 ${APP_VER}</div>
+      <ol class="doc-list">${d.items.map((t) => `<li>${t}</li>`).join('')}</ol>
+      <div class="doc-foot">点击下方按钮表示你已阅读并同意以上全部内容。</div>`,
+    foot: `<button class="btn btn-primary btn-block" data-doc-ok>我已阅读并同意</button>`,
+    onMount: (el) => {
+      el.querySelector('[data-doc-ok]').onclick = () => {
+        closeModal();
+        const cb = $('#lg-agree');
+        if (cb) { cb.checked = true; cb.dispatchEvent(new Event('change')); }
+      };
+    },
+  });
 }
 
 /* ---------- 使用说明 ---------- */
@@ -380,13 +451,15 @@ function renderRegister() {
   $('#app').innerHTML = `
   <div class="auth-wrap">
     <div class="auth-card" style="max-width:440px">
-      <h1 style="font-size:20px">申请开通</h1>
-      <div class="sub">需系统管理员提供的推荐码</div>
+      <h1 style="font-size:20px">免费开通账号使用</h1>
+      <div class="sub">填一个推荐码，1 分钟开通属于你家的账本</div>
       <div class="divider"></div>
       <div class="field"><label>推荐码</label>
-        <input class="input" id="rg-code" placeholder="8 位推荐码，如 7K3M9ABC" autocapitalize="characters" /></div>
+        <input class="input" id="rg-code" placeholder="8 位推荐码，如 7K3M9ABC" autocapitalize="characters" />
+        <button type="button" class="qr-link" data-qr>📷 点击微信扫码，联系客服免费获取推荐码</button>
+      </div>
       <div class="field"><label>逝者姓名</label>
-        <input class="input" id="rg-name" placeholder="用于区分不同案件" maxlength="30" /></div>
+        <input class="input" id="rg-name" placeholder="用于区分不同事件" maxlength="30" /></div>
       <div class="grid2">
         <div class="field"><label>家属联系人</label><input class="input" id="rg-contact" placeholder="如 张先生" maxlength="20" /></div>
         <div class="field"><label>开始日期</label><input class="input" id="rg-date" type="date" value="${todayStr()}" /></div>
@@ -398,6 +471,19 @@ function renderRegister() {
       <div class="foot"><a href="#/">← 返回登录</a></div>
     </div>
   </div>`;
+  const qb = $('[data-qr]');
+  if (qb)
+    qb.onclick = () =>
+      sheet({
+        title: '加客服微信，免费领推荐码',
+        body: `<div class="qr-modal"><img src="${WX_QR}" alt="客服微信二维码" /></div>
+          <div class="qr-modal-tip">扫码后说「开通白事账务」即可，1 分钟内把推荐码发你。</div>`,
+        foot: `<button class="btn btn-block" data-close>关闭</button>`,
+        onMount: (el) => {
+          el.querySelector('[data-close]').onclick = closeModal;
+        },
+      });
+
   $('#rg-btn').onclick = async () => {
     const body = {
       invite_code: $('#rg-code').value.trim().toUpperCase(),
@@ -480,6 +566,7 @@ function shellHtml(inner, title) {
   return `<div class="shell">
     <aside class="sidebar">
       <div class="brand">
+        <div class="carve-ring"><span class="carve">奠</span></div>
         <div class="logo">白事账务</div>
         <div class="sub">${esc(c.deceased_name || '')}${c.code ? ' · ' + esc(c.code) : ''}</div>
       </div>
@@ -492,6 +579,7 @@ function shellHtml(inner, title) {
     </aside>
     <div class="main">
       <header class="topbar">
+        <div class="carve-ring"><span class="carve">奠</span></div>
         <div class="grow" style="flex:1;min-width:0">
           <div class="title">${esc(title || '')}</div>
           <div class="meta">${esc(c.deceased_name || '系统管理')}${c.code ? ' · ' + esc(c.code) : ''}</div>

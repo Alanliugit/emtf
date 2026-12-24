@@ -614,7 +614,7 @@ async function renderCigs(silent) {
                 .map(
                   (x) => `<div class="row" style="padding-left:0;padding-right:0">
               <div class="grow"><div class="t">${esc(x.name)}</div>
-                <div class="s">入库 ${x.qty} ${esc(x.unit || '包')} · 已领 ${x.used} ${esc(x.unit || '包')}${x.waiting ? ` · <span style="color:#b8791f">待确认 ${x.waiting}</span>` : ''}${x.entry_date ? ' · ' + esc(x.entry_date) : ''}</div>
+                <div class="s">入库 ${x.qty} ${esc(x.unit || '包')} · 已领 ${x.used} ${esc(x.unit || '包')}${x.waiting ? ` · <span style="color:#b8791f">待确认 ${x.waiting}</span>` : ''}${x.buyer ? ' · 入库人：' + esc(x.buyer) : ''}${x.entry_date ? ' · ' + esc(x.entry_date) : ''}</div>
                 <div class="bar" style="margin-top:6px"><i style="width:${x.qty ? Math.min(100, (x.used / x.qty) * 100) : 0}%"></i></div>
               </div>
               <div style="text-align:right">
@@ -663,11 +663,8 @@ async function renderCigs(silent) {
             <div class="field"><label>数量</label><input class="input" id="cg-qty" type="number" inputmode="decimal" placeholder="如 1000"></div>
             <div class="field"><label>单位</label><input class="input" id="cg-unit" value="包"></div>
           </div>
-          <div class="grid2">
-            <div class="field"><label>入库日期</label><input class="input" id="cg-date" type="date" value="${todayStr()}"></div>
-            <div class="field"><label>金额（元，可留空）</label><input class="input" id="cg-amount" type="number" inputmode="decimal" placeholder="填了就自动记一笔支出"></div>
-          </div>
-          <div class="field"><label>采购人</label><input class="input" id="cg-buyer" placeholder="选填"></div>`,
+          <div class="field"><label>入库日期</label><input class="input" id="cg-date" type="date" value="${todayStr()}"></div>
+          <div class="field"><label>入库人</label><input class="input" id="cg-buyer" placeholder="选填"></div>`,
         foot: `<button class="btn btn-block" data-c>取消</button><button class="btn btn-primary btn-block" data-s>保存</button>`,
         onMount: (el) => {
           el.querySelector('[data-c]').onclick = closeModal;
@@ -680,7 +677,6 @@ async function renderCigs(silent) {
                   qty: Number(el.querySelector('#cg-qty').value) || 0,
                   unit: el.querySelector('#cg-unit').value.trim() || '包',
                   entry_date: el.querySelector('#cg-date').value,
-                  amount_cents: Math.round((Number(el.querySelector('#cg-amount').value) || 0) * 100),
                   buyer: el.querySelector('#cg-buyer').value.trim(),
                 },
               });

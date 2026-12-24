@@ -710,7 +710,7 @@ table.print-table td.num, table.print-table th.num { text-align: right; font-var
 .voice-toggle.on { background: var(--green-soft); color: var(--green); border-color: #cfe3d8; }
 .voice-toggle.off { background: #f3f1ee; color: var(--ink-3); border-color: var(--line); }
 
-/* ========== v0.35 家属端 · 礼簿电子屏（竖条横排：电脑两行一屏 / 手机一行横滑） ========== */
+/* ========== v0.36 家属端 · 礼簿电子屏（单排从右往左无缝循环滚动，卡片按内容收紧、垂直居中） ========== */
 body.screen-lock, body.screen-lock #app { height: 100vh; height: 100dvh; overflow: hidden; }
 
 .screen-full {
@@ -757,22 +757,31 @@ body.screen-lock, body.screen-lock #app { height: 100vh; height: 100dvh; overflo
   cursor: pointer;
   box-shadow: 0 2px 8px rgba(0,0,0,0.08);
 }
-/* 竖条队列：卡片保持自身宽度（团体卡不被压窄）；宽屏换行两行，窄屏一行横滑 */
+/* 竖条队列：始终一排，从右往左无缝循环滚动；卡片保持自身宽度（团体卡不被压窄） */
 .ledger-row {
   flex: 1;
   min-height: 0;
   display: flex;
-  flex-wrap: wrap;
-  gap: 14px;
-  justify-content: center;
-  align-items: stretch;
-  align-content: center;
+  align-items: center;
   overflow: hidden;
+}
+.ledger-track {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  animation: sf-scroll var(--sf-dur, 40s) linear infinite;
+}
+.ledger-track.no-scroll { animation: none; margin: 0 auto; }
+@keyframes sf-scroll {
+  from { transform: translateX(0); }
+  to   { transform: translateX(-50%); }
 }
 .ledger {
   flex: 0 0 auto;
+  height: auto;
+  max-height: 72vh;
   min-width: 124px;
-  min-height: 46vh;
+  margin-right: 14px;
   background: #fffdf8;
   border: 1px solid #d9d0c1;
   border-radius: 10px;
@@ -796,7 +805,7 @@ body.screen-lock, body.screen-lock #app { height: 100vh; height: 100dvh; overflo
   gap: 8px;
   align-items: center;
   justify-content: center;
-  padding: 10px 6px;
+  padding: 8px 6px;
 }
 .l-name {
   writing-mode: vertical-rl;
@@ -847,7 +856,7 @@ body.screen-lock, body.screen-lock #app { height: 100vh; height: 100dvh; overflo
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 10px 0;
+  padding: 8px 0;
 }
 .l-amount {
   writing-mode: vertical-rl;
@@ -872,17 +881,11 @@ body.screen-lock, body.screen-lock #app { height: 100vh; height: 100dvh; overflo
 
 .sf-empty { width: 100%; text-align: center; color: var(--ink-3); padding: 60px 0; }
 
-/* 手机：一行卡片，放不下左右滑动，不上下滚动 */
+/* 窄屏（手机 / 小尺寸 iPad）：同属一排滚动，仅缩小字号与卡片最小宽 */
 @media (max-width: 720px) {
   .screen-full { padding: 14px 14px 16px; gap: 10px; }
   .screen-title { font-size: 24px; letter-spacing: 8px; }
-  .ledger-row {
-    flex-wrap: nowrap;
-    justify-content: flex-start;
-    overflow-x: auto;
-    overflow-y: hidden;
-  }
-  .ledger { min-width: 104px; min-height: 100%; }
+  .ledger { min-width: 104px; }
   .l-name, .l-name.h { font-size: 21px; }
   .l-amount { font-size: 21px; }
   .l-num { font-size: 17px; }

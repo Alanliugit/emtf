@@ -1397,7 +1397,7 @@ async function renderGiftScreen() {
       <button class="ctrl-btn" data-screen-exit type="button">⛶ 退出全屏</button>
     </div>
     <div class="screen-title">吊唁礼簿</div>
-    <div class="ledger-row" id="sf-grid"></div>
+    <div class="ledger-row" id="sf-grid"><div class="ledger-track" id="sf-track"></div></div>
   </div>`;
 
   let gifts = [];
@@ -1412,34 +1412,55 @@ async function renderGiftScreen() {
   };
 
   const knownIds = new Set();
+  let lastKey = '';
 
+  /* 名单没变化时不重建 DOM，避免走马灯每 3 秒回跳起点 */
   const draw = () => {
     if (S.route !== 'screen') return;
     const rows = gifts.filter((g) => g.status !== 'void');
+    const key = rows.map((g) => g.id + (g.status || '')).join('|');
+    if (key === lastKey) return;
+    lastKey = key;
     const latestId = rows.length ? rows[0].id : null;
-    $('#sf-grid').innerHTML = rows.length
-      ? rows
-          .map((g) => {
-            const upper = cnUpper(g.total_cents) || '送花圈';
-            const num = g.total_cents > 0 ? money(g.total_cents) : '—';
-            return `<div class="ledger ${g.id === latestId ? 'latest' : ''}" data-gift-id="${g.id}">
-              ${nameCellHtml(g)}
-              <div class="l-band-cell"><div class="l-band">奠仪</div></div>
-              <div class="l-amount-cell"><div class="l-amount">${esc(upper)}</div></div>
-              <div class="l-num-cell"><div class="l-num">${num}</div></div>
-            </div>`;
-          })
-          .join('')
-      : '<div class="sf-empty">还没有随礼记录</div>';
+    const track = $('#sf-track');
+    if (!rows.length) {
+      track.innerHTML = '<div class="sf-empty">还没有随礼记录</div>';
+      fitMarquee();
+      return;
+    }
+    const cards = rows
+      .map((g) => {
+        const upper = cnUpper(g.total_cents) || '送花圈';
+        const num = g.total_cents > 0 ? money(g.total_cents) : '—';
+        return `<div class="ledger ${g.id === latestId ? 'latest' : ''}" data-gift-id="${g.id}">
+          ${nameCellHtml(g)}
+          <div class="l-band-cell"><div class="l-band">奠仪</div></div>
+          <div class="l-amount-cell"><div class="l-amount">${esc(upper)}</div></div>
+          <div class="l-num-cell"><div class="l-num">${num}</div></div>
+        </div>`;
+      })
+      .join('');
+    /* 内容复制一份，配合 -50% 位移实现从右往左无缝循环 */
+    track.innerHTML = cards + cards;
+    fitMarquee();
+  };
+
+  /* 始终从右往左循环滚动；按半份内容宽度和固定速度算一圈时长 */
+  const fitMarquee = () => {
+    const row = $('#sf-grid'), track = $('#sf-track');
+    if (!row || !track) return;
+    const half = track.scrollWidth / 2;
+    if (half <= 0) return;
+    track.classList.remove('no-scroll');
+    track.style.setProperty('--sf-dur', (half / 45) + 's');
   };
 
   const jumpToFresh = (fresh) => {
     fresh.forEach((g) => {
-      const card = $(`[data-gift-id="${CSS.escape(g.id)}"]`);
-      if (!card) return;
-      card.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'center' });
-      card.classList.add('flash');
-      setTimeout(() => card.classList.remove('flash'), 2600);
+      document.querySelectorAll(`[data-gift-id="${CSS.escape(g.id)}"]`).forEach((card) => {
+        card.classList.add('flash');
+        setTimeout(() => card.classList.remove('flash'), 2600);
+      });
     });
     speakGift(fresh[fresh.length - 1]);
   };
@@ -1471,6 +1492,7 @@ async function renderGiftScreen() {
   };
   document.addEventListener('mousemove', showCtrl);
   document.addEventListener('touchstart', showCtrl);
+  window.addEventListener('resize', fitMarquee);
 
   const cleanup = () => {
     clearInterval(S.screenTick);
@@ -1478,6 +1500,7 @@ async function renderGiftScreen() {
     document.removeEventListener('mousemove', showCtrl);
     document.removeEventListener('touchstart', showCtrl);
     document.removeEventListener('touchend', retryFullscreen);
+    window.removeEventListener('resize', fitMarquee);
     document.body.classList.remove('screen-lock');
   };
 
@@ -1520,6 +1543,8 @@ async function renderGiftScreen() {
     };
 
   await load(true);
+  /* 字体加载完成后卡片宽度可能变化，重新算一次滚动时长 */
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => fitMarquee());
   clearInterval(S.screenTick);
   S.screenTick = setInterval(() => load(false), 3000);
 }

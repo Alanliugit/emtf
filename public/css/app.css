@@ -21,7 +21,7 @@
     "Microsoft YaHei", sans-serif;
 }
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-html, body { margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; overflow-x: hidden; }
 body {
   font-family: var(--font);
   background: var(--paper);
@@ -384,6 +384,8 @@ input[type="number"] { -moz-appearance: textfield; }
   .sheet { max-width: 100%; border-radius: 18px 18px 0 0; max-height: 92vh; }
   .mask { align-items: flex-end; padding: 0; }
   .topbar { padding: 10px 12px; }
+  /* 手机端输入框字号 ≥16px，避免 iOS/Safari 聚焦时自动放大整页 */
+  .input, .select, textarea.input, .item-row .it-nums .input { font-size: 16px; }
 }
 @media (min-width: 761px) {
   .tabbar { display: none; }

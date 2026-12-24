@@ -842,7 +842,19 @@ async function route(request, env, url) {
     if (total <= 0 && wreath <= 0) return bad('请填写礼金金额');
 
     const giftId = crypto.randomUUID();
-    const packets = Math.max(0, Math.min(999, Number(b.packet_count) || 0));
+    let packets = Math.max(0, Math.min(999, Number(b.packet_count) || 0));
+    // 红包库存校验：已发只统计正常记录。不足/总数未设时不拒收礼金，
+    // 这笔按「未回红包」入账（packet_count=0），后续补设总数/补发再编辑补勾。
+    const rpTotal = Number(c.rp_count) || 0;
+    if (rpTotal <= 0) {
+      packets = 0;
+    } else if (packets > 0) {
+      const sentRow = await env.DB.prepare(
+        "SELECT COALESCE(SUM(packet_count),0) AS s FROM gifts WHERE case_id = ? AND status = 'normal'"
+      ).bind(c.id).first();
+      const left = Math.max(0, rpTotal - (Number(sentRow.s) || 0));
+      if (packets > left) packets = 0;
+    }
     const stmts = [
       env.DB.prepare(
         `INSERT INTO gifts (id,case_id,entry_date,type,group_name,pay_method,packet_count,note,total_cents,wreath_cents,wreath_flag,wreath_count,wreath_money_flag,amount_mode,status,created_by,created_at)
@@ -878,12 +890,27 @@ async function route(request, env, url) {
     const wreathFlag = (b.wreath_flag ?? g.wreath_flag) ? 1 : 0;
     const wreathCount = wreathFlag ? Math.max(1, Math.min(999, Number(b.wreath_count ?? g.wreath_count) || 1)) : 0;
     if (total <= 0 && wreath <= 0) return bad('请填写礼金金额');
+    const oldPackets = Number(g.packet_count) || 0;
+    let newPackets = Math.max(0, Math.min(999, Number(b.packet_count) || 0));
+    // 红包库存校验：编辑时先把这笔原来已发的个数退回再比对。
+    // 总数未设（0）：不新增回红包，编辑保留该笔原有个数，避免误清历史；
+    // 不足时不拒收，这笔按「未回红包」入账（newPackets=0），后续补发再补勾。
+    const rpTotal = Number(c.rp_count) || 0;
+    if (rpTotal <= 0) {
+      newPackets = oldPackets;
+    } else if (newPackets > 0) {
+      const sentRow = await env.DB.prepare(
+        "SELECT COALESCE(SUM(packet_count),0) AS s FROM gifts WHERE case_id = ? AND status = 'normal'"
+      ).bind(c.id).first();
+      const left = Math.max(0, rpTotal - ((Number(sentRow.s) || 0) - oldPackets));
+      if (newPackets > left) newPackets = 0;
+    }
     const day = String(b.entry_date || g.entry_date);
     await assertDayWritable(env, c.id, day);
     const stmts = [
       env.DB.prepare(
         `UPDATE gifts SET entry_date=?, type=?, group_name=?, pay_method=?, packet_count=?, note=?, total_cents=?, wreath_cents=?, wreath_flag=?, wreath_count=?, wreath_money_flag=?, amount_mode=? WHERE id=? AND case_id=?`
-      ).bind(day, b.type === 'group' ? 'group' : 'individual', String(b.group_name || ''), String(b.pay_method ?? g.pay_method), Math.max(0, Number(b.packet_count) || 0), String(b.note ?? g.note), total, wreath, wreathFlag, wreathCount, wmFlag, mode, id, c.id),
+      ).bind(day, b.type === 'group' ? 'group' : 'individual', String(b.group_name || ''), String(b.pay_method ?? g.pay_method), newPackets, String(b.note ?? g.note), total, wreath, wreathFlag, wreathCount, wmFlag, mode, id, c.id),
       env.DB.prepare('DELETE FROM gift_members WHERE gift_id = ?').bind(id),
       ...members.map((x) =>
         env.DB.prepare('INSERT INTO gift_members (id,case_id,gift_id,name,amount_cents) VALUES (?,?,?,?,?)')

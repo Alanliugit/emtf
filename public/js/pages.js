@@ -1050,6 +1050,10 @@ async function openGiftForm(g, cb) {
   const quick = [100, 200, 300, 500, 1000];
   const initMode = base.amount_mode === 'total' ? 'total' : 'each';
 
+  // 红包库存：总数未设（0）不做限制；编辑时把这笔原来已发的个数退回再比对
+  let rp = { packets_total: 0, packets_left: 0 };
+  try { rp = await api('/api/rp'); } catch (e) { rp = { packets_total: 0, packets_left: 0 }; }
+
   sheet({
     title: isEdit ? '修改随礼' : '记一笔礼金',
     wide: true,
@@ -1107,6 +1111,7 @@ async function openGiftForm(g, cb) {
           <button class="btn btn-sm" id="g-pplus" style="min-width:44px">＋</button>
           <span class="muted">个</span>
         </div>
+        <div class="inline-hint" id="g-rphint" style="margin-top:6px"></div>
       </div>
       <div class="field">
         <label>花圈</label>
@@ -1157,6 +1162,14 @@ async function openGiftForm(g, cb) {
       const backEl = el.querySelector('#g-back');
       const packetBox = el.querySelector('#g-packetbox');
       const packetEl = el.querySelector('#g-packet');
+      const rpHint = el.querySelector('#g-rphint');
+      // 库存口径：rpTotal=总数；stockOn 为真才校验；availLeft 为本次可用余量（编辑退回旧个数）
+      const rpTotal = Number(rp.packets_total) || 0;
+      const rpLeft0 = Number(rp.packets_left) || 0;
+      const oldPackets = Number(base.packet_count) || 0;
+      const stockOn = rpTotal > 0;
+      const availLeft = stockOn ? Math.max(0, rpLeft0 + oldPackets) : 0;
+      const canPacket = stockOn && availLeft > 0;   // 能否勾选回红包：已设总数且有剩余
       const wflagEl = el.querySelector('#g-wflag');
       const wbox = el.querySelector('#g-wbox');
       const wcountEl = el.querySelector('#g-wcount');
@@ -1183,6 +1196,26 @@ async function openGiftForm(g, cb) {
       const wreathNum = () => Number(wEl.value) || 0;
       const packetNum = () => (backEl.checked ? Math.max(1, Number(packetEl.value) || 1) : 0);
 
+      const refreshRpHint = () => {
+        if (!rpHint) return;
+        if (!stockOn) {
+          rpHint.textContent = '红包总数还没设，这笔先不记回礼红包，后续补设后可补勾';
+          rpHint.style.color = '';
+          return;
+        }
+        const cur = packetNum();
+        if (backEl.checked && cur > availLeft) {
+          rpHint.textContent = `红包不足：剩余 ${availLeft} 个，这笔先不记回礼红包，后续补发可补勾`;
+          rpHint.style.color = 'var(--accent)';
+        } else if (availLeft <= 20) {
+          rpHint.textContent = `红包仅剩 ${availLeft} 个，请注意余量`;
+          rpHint.style.color = 'var(--amber)';
+        } else {
+          rpHint.textContent = `红包剩余 ${availLeft} 个`;
+          rpHint.style.color = '';
+        }
+      };
+
       const refresh = () => {
         const t = totalNum();
         const w = wreathNum();
@@ -1190,6 +1223,7 @@ async function openGiftForm(g, cb) {
         el.querySelector('#g-wlabel').textContent =
           wmflagEl && wmflagEl.checked ? '礼炮花圈 ' + money(Math.round(w * 100)) + '（不计礼金）' : '礼炮花圈 未填';
         el.querySelector('#g-netlabel').textContent = backEl.checked ? '回礼红包 ' + packetNum() + ' 个' : '不回红包';
+        refreshRpHint();
       };
 
       const renderMembers = () => {
@@ -1241,11 +1275,22 @@ async function openGiftForm(g, cb) {
         refresh();
       };
       backEl.onchange = () => {
+        if (backEl.checked && !canPacket) {
+          backEl.checked = false;
+          packetBox.style.display = 'none';
+          toast(stockOn ? '红包不足，这笔先不记回礼红包，后续补发可补勾' : '红包总数还没设，这笔先不记回礼红包，后续补设后可补勾');
+          refresh();
+          return;
+        }
         packetBox.style.display = backEl.checked ? 'flex' : 'none';
         if (backEl.checked && !Number(packetEl.value)) packetEl.value = 1;
+        if (backEl.checked && stockOn) packetEl.value = Math.max(1, Math.min(availLeft, Number(packetEl.value) || 1));
         refresh();
       };
-      packetEl.oninput = refresh;
+      packetEl.oninput = () => {
+        if (stockOn) packetEl.value = Math.max(1, Math.min(availLeft, Number(packetEl.value) || 1));
+        refresh();
+      };
 
       const voiceBtn = el.querySelector('#g-voice');
       const vhint = el.querySelector('#g-vhint');
@@ -1283,11 +1328,14 @@ async function openGiftForm(g, cb) {
       }));
       el.querySelector('#g-pminus').onclick = () => {
         const i2 = el.querySelector('#g-packet');
-        i2.value = Math.max(0, (Number(i2.value) || 0) - 1);
+        i2.value = Math.max(1, (Number(i2.value) || 1) - 1);
+        refresh();
       };
       el.querySelector('#g-pplus').onclick = () => {
         const i2 = el.querySelector('#g-packet');
-        i2.value = Math.max(0, (Number(i2.value) || 0) + 1);
+        const max = stockOn ? availLeft : 1;
+        i2.value = Math.min(max, (Number(i2.value) || 1) + 1);
+        refresh();
       };
       renderMembers();
 
@@ -1315,6 +1363,15 @@ async function openGiftForm(g, cb) {
         if (!body.members.length) return toast('请填写随礼人');
         if (body.type === 'group' && !body.group_name) return toast('请填写单位/团体名称');
         if (body.total_cents <= 0 && body.wreath_cents <= 0) return toast('请填写礼金金额');
+        // 红包不足/总数未设都不拒收礼金：这笔按未回红包入账，后续补设/补发再编辑补勾
+        let packetDropped = false;
+        let dropReason = '';
+        if (!stockOn) {
+          if (!isEdit) { body.packet_count = 0; packetDropped = true; dropReason = 'nostock'; }
+          // 编辑保留该笔历史个数，后端同口径，不误清旧记录
+        } else if (packetNum() > availLeft) {
+          body.packet_count = 0; packetDropped = true; dropReason = 'short';
+        }
         try {
           if (isEdit) {
             await api(`/api/gifts/${g.id}`, { method: 'PUT', body });
@@ -1324,7 +1381,10 @@ async function openGiftForm(g, cb) {
             markVoiceSeen(res && res.id);
           }
           closeModal();
-          toast('已保存');
+          const dropMsg = dropReason === 'nostock'
+            ? '已保存；红包总数还没设，这笔未记回礼红包，补设后可在编辑里补勾'
+            : '已保存；红包不足，这笔未记回礼红包，后续补发可在编辑里补勾';
+          toast(packetDropped ? dropMsg : '已保存');
           cb && cb();
         } catch (e) {
           toast(e.message);

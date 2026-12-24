@@ -83,25 +83,105 @@ function giftSpeechText(g) {
   return giftSpeechLines(g).join('；');
 }
 
-function speakText(text) {
-  if (!voiceOn()) return;
+/* 语音列表是异步加载的：先取一次，再监听 voiceschanged 缓存，避免冷启动取到空列表 */
+let cachedVoices = [];
+function refreshVoices() {
   if (!('speechSynthesis' in window)) return;
-  const say = String(text || '').trim();
-  if (!say) return;
+  cachedVoices = window.speechSynthesis.getVoices() || [];
+}
+if ('speechSynthesis' in window) {
+  refreshVoices();
+  window.speechSynthesis.onvoiceschanged = refreshVoices;
+}
+
+function pickZhVoice() {
+  const list = cachedVoices.length
+    ? cachedVoices
+    : (('speechSynthesis' in window && window.speechSynthesis.getVoices()) || []);
+  return list.find((v) => /zh[-_]?cn|cmn/i.test(v.lang || ''))
+    || list.find((v) => /zh|cmn/i.test(v.lang || ''))
+    || null;
+}
+
+/* iOS/iPadOS（Safari /  iPad 上的 Chrome 同为 WebKit）：第一次 speak() 必须发生在真实
+   触摸/点击手势里，由定时器或异步回调发起的播报会被系统静默丢弃、不报错。
+   首次交互时用一句静音空语音解锁语音引擎，之后轮询进来的新礼播报才能出声。 */
+let voiceUnlocked = false;
+function unlockVoice() {
+  if (!('speechSynthesis' in window) || voiceUnlocked) return;
+  voiceUnlocked = true;
   try {
-    window.speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance('');
+    u.volume = 0;
+    u.lang = 'zh-CN';
+    window.speechSynthesis.speak(u);
+  } catch {}
+}
+if (typeof document !== 'undefined') {
+  ['pointerdown', 'touchstart', 'click', 'keydown'].forEach((ev) =>
+    document.addEventListener(ev, unlockVoice, { once: true, passive: true })
+  );
+}
+
+/* 串行排队：一句念完再念下一句；不再每条先 cancel() 再 speak()，避免 WebKit 上
+   cancel 异步把刚排队的语音一起取消掉的竞态。 */
+let speakQueue = [];
+let speaking = false;
+function pumpSpeak() {
+  if (speaking || !speakQueue.length) return;
+  if (!('speechSynthesis' in window)) { speakQueue = []; return; }
+  const say = speakQueue.shift();
+  speaking = true;
+  try {
+    const syn = window.speechSynthesis;
+    if (syn.resume) syn.resume();
     const u = new SpeechSynthesisUtterance(say);
     u.lang = 'zh-CN';
     u.rate = 1;
     u.pitch = 1;
-    const zh = (window.speechSynthesis.getVoices() || []).find((v) => /zh|cmn/i.test(v.lang || ''));
-    if (zh) u.voice = zh;
-    window.speechSynthesis.speak(u);
-  } catch {}
+    const v = pickZhVoice();
+    if (v) u.voice = v;
+    const done = () => { speaking = false; pumpSpeak(); };
+    u.onend = done;
+    u.onerror = done;
+    syn.speak(u);
+  } catch (e) {
+    speaking = false;
+    pumpSpeak();
+  }
 }
 
+function enqueueSpeak(text) {
+  if (!voiceOn()) return;
+  if (!('speechSynthesis' in window)) return;
+  const say = String(text || '').trim();
+  if (!say) return;
+  speakQueue.push(say);
+  pumpSpeak();
+}
+
+function speakText(text) {
+  enqueueSpeak(text);
+}
+
+/* 一笔礼可能多条（单额团体逐人）：打断上一笔、清空旧排队，再顺序念本笔。
+   cancel 在 WebKit 上是异步的，稍等再排下一句，避免刚排队就被一起取消。 */
 function speakGift(g) {
-  giftSpeechLines(g).forEach(speakText);
+  if (!voiceOn()) return;
+  const lines = giftSpeechLines(g).map((s) => String(s || '').trim()).filter(Boolean);
+  if (!lines.length) return;
+  if ('speechSynthesis' in window) {
+    try { window.speechSynthesis.cancel(); } catch {}
+    speakQueue = [];
+    speaking = false;
+  }
+  speakQueue.push(...lines);
+  setTimeout(pumpSpeak, 60);
+}
+
+/* 大屏开关点开时当场念一句测试音，便于当场确认语音是否出声 */
+function voiceTest() {
+  enqueueSpeak('语音播报测试');
 }
 
 /* 全局语音播报：登录后在各页面后台监听新登记的 normal 礼金（家属、记账人都生效）。

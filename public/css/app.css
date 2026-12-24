@@ -791,7 +791,7 @@ body.screen-lock, body.screen-lock #app { height: 100vh; height: 100dvh; overflo
 }
 .ledger.latest { border-color: #b98b2f; background: #fbf6ea; }
 /* 新登记：聚焦到这一笔时的金色脉冲高亮 */
-.ledger.flash { border-color: #b98b2f; background: #fbf6ea; animation: lflash 1.5s ease-in-out 2; }
+.ledger.flash { border-color: #b98b2f; background: #fbf6ea; animation: lflash 1.5s ease-in-out 4; }
 @keyframes lflash {
   0%, 100% { box-shadow: 0 0 0 0 rgba(185, 139, 47, 0); }
   50% { box-shadow: 0 0 0 7px rgba(185, 139, 47, 0.32); }
@@ -810,25 +810,20 @@ body.screen-lock, body.screen-lock #app { height: 100vh; height: 100dvh; overflo
 .l-name {
   writing-mode: vertical-rl;
   text-orientation: upright;
+  display: flex;
+  flex-direction: row;
+  justify-content: space-between;
+  align-items: center;
+  height: 3.95em;
   font-size: 25px;
   font-weight: 700;
-  letter-spacing: 3px;
-  line-height: 1.12;
-  max-height: 100%;
+  line-height: 1.32;
   color: #241f1b;
 }
-.l-name.m { font-weight: 600; letter-spacing: 3px; }
-/* 团体单位名：同字号，暗朱红区分 */
-.l-name.h {
-  writing-mode: vertical-rl;
-  text-orientation: upright;
-  font-size: 25px;
-  font-weight: 700;
-  letter-spacing: 3px;
-  line-height: 1.12;
-  max-height: 100%;
-  color: #96302c;
-}
+.l-name .lc { display: inline-block; }
+.l-name.m { font-weight: 600; }
+/* 团体单位名字数较多，按自然高度紧凑竖排，不套三格 */
+.l-name.h { height: auto; color: #96302c; }
 
 /* 格2 奠仪（小格） */
 .l-band-cell {
@@ -854,9 +849,9 @@ body.screen-lock, body.screen-lock #app { height: 100vh; height: 100dvh; overflo
   flex: 1.4;
   min-height: 0;
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: center;
-  padding: 10px 0;
+  padding: 40px 0 10px 0;
 }
 .l-amount {
   writing-mode: vertical-rl;

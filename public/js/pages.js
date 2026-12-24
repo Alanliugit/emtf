@@ -1412,18 +1412,21 @@ async function renderGiftScreen() {
     return [{ g, name: null, cents: g.total_cents, per: false }];
   };
 
+  const nameChars = (name) =>
+    String(name || '').split('').map((ch) => `<span class="lc">${esc(ch)}</span>`).join('');
+
   const nameCellHtml = (s) => {
     const g = s.g;
     if (s.per) {
-      return `<div class="l-name-cell"><div class="l-name">${esc(s.name)}</div></div>`;
+      return `<div class="l-name-cell"><div class="l-name">${nameChars(s.name)}</div></div>`;
     }
     if (g.type === 'group' && g.group_name) {
       const members = (g.members || []).map((m) => (m && m.name) || '').filter(Boolean);
-      const mem = members.map((n) => `<div class="l-name m">${esc(n)}</div>`).join('');
-      return `<div class="l-name-cell"><div class="l-name h">${esc(g.group_name)}</div>${mem}</div>`;
+      const mem = members.map((n) => `<div class="l-name m">${nameChars(n)}</div>`).join('');
+      return `<div class="l-name-cell"><div class="l-name h">${nameChars(g.group_name)}</div>${mem}</div>`;
     }
     const members = (g.members || []).map((m) => (m && m.name) || '').filter(Boolean);
-    return `<div class="l-name-cell"><div class="l-name">${esc(members[0] || g.group_name || '—')}</div></div>`;
+    return `<div class="l-name-cell"><div class="l-name">${nameChars(members[0] || g.group_name || '—')}</div></div>`;
   };
 
   const knownIds = new Set();
@@ -1498,10 +1501,10 @@ async function renderGiftScreen() {
     fresh.forEach((g) => {
       document.querySelectorAll(`[data-gift-id="${CSS.escape(g.id)}"]`).forEach((card) => {
         card.classList.add('flash');
-        setTimeout(() => card.classList.remove('flash'), 3000);
+        setTimeout(() => card.classList.remove('flash'), 6000);
       });
     });
-    pauseMarquee(3000);
+    pauseMarquee(6000);
     speakGift(fresh[fresh.length - 1]);
   };
 
@@ -1581,6 +1584,11 @@ async function renderGiftScreen() {
       const txt = vtb.querySelector('.vt-txt');
       if (ico) ico.textContent = on ? '🔊' : '🔇';
       if (txt) txt.textContent = '播报：' + (on ? '开' : '关');
+      if (on) {
+        voiceTest();
+      } else if ('speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
     };
 
   await load(true);

@@ -1472,13 +1472,36 @@ async function renderGiftScreen() {
     track.style.setProperty('--sf-dur', (half / 45) + 's');
   };
 
+  /* 复位滚动到开头，让新登记的礼卡在最左侧可见 */
+  const resetScrollStart = () => {
+    const track = $('#sf-track');
+    if (!track) return;
+    track.style.animation = 'none';
+    void track.offsetWidth;
+    track.style.animation = '';
+  };
+
+  /* 新登记后暂停走马灯停留 ms 毫秒，到时再继续滚动 */
+  let pauseTimer = null;
+  const pauseMarquee = (ms) => {
+    const track = $('#sf-track');
+    if (!track) return;
+    track.style.animationPlayState = 'paused';
+    clearTimeout(pauseTimer);
+    pauseTimer = setTimeout(() => {
+      if (track) track.style.animationPlayState = 'running';
+    }, ms);
+  };
+
   const jumpToFresh = (fresh) => {
+    resetScrollStart();
     fresh.forEach((g) => {
       document.querySelectorAll(`[data-gift-id="${CSS.escape(g.id)}"]`).forEach((card) => {
         card.classList.add('flash');
-        setTimeout(() => card.classList.remove('flash'), 2600);
+        setTimeout(() => card.classList.remove('flash'), 3000);
       });
     });
+    pauseMarquee(3000);
     speakGift(fresh[fresh.length - 1]);
   };
 
@@ -1514,6 +1537,7 @@ async function renderGiftScreen() {
   const cleanup = () => {
     clearInterval(S.screenTick);
     clearTimeout(ctrlTimer);
+    clearTimeout(pauseTimer);
     document.removeEventListener('mousemove', showCtrl);
     document.removeEventListener('touchstart', showCtrl);
     document.removeEventListener('touchend', retryFullscreen);

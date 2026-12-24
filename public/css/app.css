@@ -791,7 +791,7 @@ body.screen-lock, body.screen-lock #app { height: 100vh; height: 100dvh; overflo
 }
 .ledger.latest { border-color: #b98b2f; background: #fbf6ea; }
 /* 新登记：聚焦到这一笔时的金色脉冲高亮 */
-.ledger.flash { border-color: #b98b2f; background: #fbf6ea; animation: lflash 1.3s ease-in-out 2; }
+.ledger.flash { border-color: #b98b2f; background: #fbf6ea; animation: lflash 1.5s ease-in-out 2; }
 @keyframes lflash {
   0%, 100% { box-shadow: 0 0 0 0 rgba(185, 139, 47, 0); }
   50% { box-shadow: 0 0 0 7px rgba(185, 139, 47, 0.32); }

@@ -699,3 +699,170 @@ table.print-table td.num, table.print-table th.num { text-align: right; font-var
 /* v0.32 左列文案与卡片内文字左右对齐 */
 .login-wrap .hero-head { padding-left: 16px; padding-right: 16px; }
 .login-wrap .hero-head .usp { margin-left: -16px; margin-right: -16px; }
+
+/* ========== v0.34 语音播报开关 ========== */
+.voice-toggle {
+  display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line);
+  background: var(--surface-2); color: var(--ink-2); border-radius: 999px;
+  padding: 6px 12px; font-size: 12.5px; line-height: 1; cursor: pointer; transition: background 0.15s, color 0.15s, border-color 0.15s;
+}
+.voice-toggle .vt-ico { font-size: 14px; }
+.voice-toggle.on { background: var(--green-soft); color: var(--green); border-color: #cfe3d8; }
+.voice-toggle.off { background: #f3f1ee; color: var(--ink-3); border-color: var(--line); }
+
+/* ========== v0.34 家属端 · 礼簿电子屏（竖条横排定稿） ========== */
+.screen-full {
+  min-height: 100vh;
+  background: #f4f1ea;
+  color: #241f1b;
+  font-family: "Songti SC", "STSong", "SimSun", serif;
+  padding: 26px 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  position: relative;
+}
+.screen-title {
+  text-align: center;
+  font-size: 36px;
+  letter-spacing: 14px;
+  font-weight: 700;
+  color: #241f1b;
+}
+/* 悬浮控制条：默认隐藏，鼠标移动 / 触摸后出现 */
+.screen-ctrl {
+  position: fixed;
+  top: 16px;
+  right: 22px;
+  display: flex;
+  gap: 10px;
+  opacity: 0;
+  transition: opacity 0.25s;
+  pointer-events: none;
+  z-index: 20;
+}
+.screen-ctrl.show { opacity: 1; pointer-events: auto; }
+.ctrl-btn {
+  border: 1px solid #c3ccd5;
+  background: rgba(255,255,255,0.92);
+  color: var(--ink);
+  border-radius: 10px;
+  padding: 8px 14px;
+  font-size: 13px;
+  cursor: pointer;
+  box-shadow: 0 2px 8px rgba(0,0,0,0.08);
+}
+/* 竖条队列：从左往右排，整块居中，放不下换行 */
+.ledger-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  justify-content: center;
+  align-items: stretch;
+  align-content: center;
+  flex: 1;
+  overflow: hidden;
+}
+.ledger {
+  flex: 0 0 auto;
+  min-width: 124px;
+  background: #fffdf8;
+  border: 1px solid #d9d0c1;
+  border-radius: 10px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.ledger.latest { border-color: #b98b2f; background: #fbf6ea; }
+/* 新登记：聚焦到这一笔时的金色脉冲高亮 */
+.ledger.flash { border-color: #b98b2f; background: #fbf6ea; animation: lflash 1.3s ease-in-out 2; }
+@keyframes lflash {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(185, 139, 47, 0); }
+  50% { box-shadow: 0 0 0 7px rgba(185, 139, 47, 0.32); }
+}
+
+/* 格1 姓名（团体名 + 成员名，竖列并排） */
+.l-name-cell {
+  flex: 1.7;
+  min-height: 280px;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: center;
+  padding: 14px 8px;
+}
+.l-name {
+  writing-mode: vertical-rl;
+  text-orientation: upright;
+  font-size: 28px;
+  font-weight: 700;
+  letter-spacing: 5px;
+  max-height: 280px;
+  color: #241f1b;
+}
+.l-name.m { font-weight: 600; letter-spacing: 5px; }
+/* 团体单位名：同字号，暗朱红区分 */
+.l-name.h {
+  writing-mode: vertical-rl;
+  text-orientation: upright;
+  font-size: 28px;
+  font-weight: 700;
+  letter-spacing: 5px;
+  max-height: 280px;
+  color: #96302c;
+}
+
+/* 格2 奠仪（小格） */
+.l-band-cell {
+  height: 54px;
+  border-top: 1px solid #d9d0c1;
+  border-bottom: 1px solid #d9d0c1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.l-band {
+  writing-mode: vertical-rl;
+  text-orientation: upright;
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: 3px;
+  color: #333942;
+}
+
+/* 格3 大写金额（竖排） */
+.l-amount-cell {
+  flex: 1.4;
+  min-height: 240px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 12px 0;
+}
+.l-amount {
+  writing-mode: vertical-rl;
+  text-orientation: upright;
+  font-size: 28px;
+  font-weight: 700;
+  letter-spacing: 5px;
+  max-height: 230px;
+}
+
+/* 格4 小写金额 */
+.l-num-cell {
+  height: 50px;
+  border-top: 1px solid #d9d0c1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.l-num { font-size: 24px; color: #4a423a; }
+
+.sf-empty { width: 100%; text-align: center; color: var(--ink-3); padding: 60px 0; }
+@media (max-width: 720px) {
+  .screen-title { font-size: 26px; letter-spacing: 8px; }
+  .ledger { min-width: 96px; }
+  .l-name, .l-name.h { font-size: 22px; }
+  .l-amount { font-size: 22px; }
+  .l-num { font-size: 18px; }
+}

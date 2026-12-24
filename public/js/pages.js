@@ -1316,8 +1316,13 @@ async function openGiftForm(g, cb) {
         if (body.type === 'group' && !body.group_name) return toast('请填写单位/团体名称');
         if (body.total_cents <= 0 && body.wreath_cents <= 0) return toast('请填写礼金金额');
         try {
-          if (isEdit) await api(`/api/gifts/${g.id}`, { method: 'PUT', body });
-          else await api('/api/gifts', { method: 'POST', body });
+          if (isEdit) {
+            await api(`/api/gifts/${g.id}`, { method: 'PUT', body });
+          } else {
+            const res = await api('/api/gifts', { method: 'POST', body });
+            speakGift({ type, group_name: body.group_name, members: body.members, total_cents: body.total_cents });
+            markVoiceSeen(res && res.id);
+          }
           closeModal();
           toast('已保存');
           cb && cb();
@@ -1376,4 +1381,129 @@ async function openGiftDetail(x) {
         };
     },
   });
+}
+
+/* ================= 家属端 · 随礼显示屏（全屏大屏） ================= */
+async function renderGiftScreen() {
+  if (!isFamily()) { location.hash = '#/home'; S.route = 'home'; return renderHome(); }
+
+  $('#app').innerHTML = `
+  <div class="screen-full">
+    <div class="screen-ctrl" id="screen-ctrl">
+      <button class="ctrl-btn" data-voice-toggle type="button">
+        <span class="vt-ico">${voiceOn() ? '🔊' : '🔇'}</span><span class="vt-txt">播报：${voiceOn() ? '开' : '关'}</span>
+      </button>
+      <button class="ctrl-btn" data-screen-exit type="button">⛶ 退出全屏</button>
+    </div>
+    <div class="screen-title">吊唁礼簿</div>
+    <div class="ledger-row" id="sf-grid"></div>
+  </div>`;
+
+  let gifts = [];
+
+  const nameCellHtml = (g) => {
+    const members = (g.members || []).map((m) => (m && m.name) || '').filter(Boolean);
+    if (g.type === 'group' && g.group_name) {
+      const mem = members.map((n) => `<div class="l-name m">${esc(n)}</div>`).join('');
+      return `<div class="l-name-cell"><div class="l-name h">${esc(g.group_name)}</div>${mem}</div>`;
+    }
+    return `<div class="l-name-cell"><div class="l-name">${esc(members[0] || g.group_name || '—')}</div></div>`;
+  };
+
+  const knownIds = new Set();
+
+  const draw = () => {
+    if (S.route !== 'screen') return;
+    const rows = gifts.filter((g) => g.status !== 'void');
+    const latestId = rows.length ? rows[0].id : null;
+    $('#sf-grid').innerHTML = rows.length
+      ? rows
+          .map((g) => {
+            const upper = cnUpper(g.total_cents) || '送花圈';
+            const num = g.total_cents > 0 ? money(g.total_cents) : '—';
+            return `<div class="ledger ${g.id === latestId ? 'latest' : ''}" data-gift-id="${g.id}">
+              ${nameCellHtml(g)}
+              <div class="l-band-cell"><div class="l-band">奠仪</div></div>
+              <div class="l-amount-cell"><div class="l-amount">${esc(upper)}</div></div>
+              <div class="l-num-cell"><div class="l-num">${num}</div></div>
+            </div>`;
+          })
+          .join('')
+      : '<div class="sf-empty">还没有随礼记录</div>';
+  };
+
+  const jumpToFresh = (fresh) => {
+    fresh.forEach((g) => {
+      const card = $(`[data-gift-id="${CSS.escape(g.id)}"]`);
+      if (!card) return;
+      card.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'center' });
+      card.classList.add('flash');
+      setTimeout(() => card.classList.remove('flash'), 2600);
+    });
+    speakGift(fresh[fresh.length - 1]);
+  };
+
+  const load = async (first) => {
+    if (S.route !== 'screen') { clearInterval(S.screenTick); return; }
+    try {
+      const r = await api('/api/gifts');
+      gifts = r.items || [];
+      const fresh = [];
+      for (const g of gifts) {
+        if (!knownIds.has(g.id)) {
+          knownIds.add(g.id);
+          if (!first && g.status === 'normal') fresh.push(g);
+        }
+      }
+      draw();
+      if (fresh.length) jumpToFresh(fresh);
+    } catch {}
+  };
+
+  // 悬浮控制：鼠标移动 / 触摸才出现，3 秒后自动隐藏
+  const ctrl = $('#screen-ctrl');
+  let ctrlTimer = null;
+  const showCtrl = () => {
+    ctrl.classList.add('show');
+    clearTimeout(ctrlTimer);
+    ctrlTimer = setTimeout(() => ctrl.classList.remove('show'), 3000);
+  };
+  document.addEventListener('mousemove', showCtrl);
+  document.addEventListener('touchstart', showCtrl);
+
+  const cleanup = () => {
+    clearInterval(S.screenTick);
+    clearTimeout(ctrlTimer);
+    document.removeEventListener('mousemove', showCtrl);
+    document.removeEventListener('touchstart', showCtrl);
+  };
+
+  // 进入全屏，并尝试锁定横屏（部分手机浏览器不允许锁方向，保持横屏布局即可）
+  try { if (document.documentElement.requestFullscreen) await document.documentElement.requestFullscreen(); } catch {}
+  try { if (screen.orientation && screen.orientation.lock) await screen.orientation.lock('landscape'); } catch {}
+
+  $('[data-screen-exit]').onclick = async () => {
+    cleanup();
+    try { if (document.exitFullscreen && document.fullscreenElement) await document.exitFullscreen(); } catch {}
+    location.hash = '#/home';
+    S.route = 'home';
+    renderHome();
+  };
+
+  const vtb = $('[data-voice-toggle]');
+  if (vtb)
+    vtb.onclick = () => {
+      const on = !voiceOn();
+      setVoiceOn(on);
+      vtb.classList.toggle('on', on);
+      vtb.classList.toggle('off', !on);
+      const ico = vtb.querySelector('.vt-ico');
+      const txt = vtb.querySelector('.vt-txt');
+      if (ico) ico.textContent = on ? '🔊' : '🔇';
+      if (txt) txt.textContent = '播报：' + (on ? '开' : '关');
+    };
+
+  await load(true);
+  clearInterval(S.screenTick);
+  S.screenTick = setInterval(() => load(false), 3000);
 }

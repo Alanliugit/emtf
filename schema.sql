@@ -136,6 +136,7 @@ CREATE TABLE cigarettes (
   unit TEXT DEFAULT '包',
   qty REAL NOT NULL DEFAULT 0,
   entry_date TEXT,
+  buyer TEXT,
   note TEXT,
   created_by TEXT,
   created_at TEXT NOT NULL

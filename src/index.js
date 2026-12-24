@@ -126,6 +126,10 @@ async function ensureCigSchema(env) {
     if (!logCols.some((r) => r.name === 'status')) {
       await env.DB.prepare("ALTER TABLE cigarette_logs ADD COLUMN status TEXT NOT NULL DEFAULT 'approved'").run();
     }
+    const { results: cigCols } = await env.DB.prepare("SELECT name FROM pragma_table_info('cigarettes')").all();
+    if (!cigCols.some((r) => r.name === 'buyer')) {
+      await env.DB.prepare("ALTER TABLE cigarettes ADD COLUMN buyer TEXT").run();
+    }
     cigSchemaReady = true;
   } catch (e) {
     // 并发或权限问题：下次请求还会再试，不影响已支持的逻辑
@@ -1002,8 +1006,8 @@ async function route(request, env, url) {
     const id = crypto.randomUUID();
     const stmts = [
       env.DB.prepare(
-        'INSERT INTO cigarettes (id,case_id,name,unit,qty,entry_date,note,created_by,created_at) VALUES (?,?,?,?,?,?,?,?,?)'
-      ).bind(id, c.id, name, String(b.unit || '包').slice(0, 4), qty, day, String(b.note || '').slice(0, 200), user.id, nowIso()),
+        'INSERT INTO cigarettes (id,case_id,name,unit,qty,entry_date,buyer,note,created_by,created_at) VALUES (?,?,?,?,?,?,?,?,?,?)'
+      ).bind(id, c.id, name, String(b.unit || '包').slice(0, 4), qty, day, String(b.buyer || '').slice(0, 20), String(b.note || '').slice(0, 200), user.id, nowIso()),
     ];
     // 入库时填了金额，就顺带记一笔采购支出
     if (amount > 0) {

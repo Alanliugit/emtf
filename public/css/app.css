@@ -764,6 +764,7 @@ body.screen-lock, body.screen-lock #app { height: 100vh; height: 100dvh; overflo
   display: flex;
   align-items: center;
   overflow: hidden;
+  padding: 60px 0;
 }
 .ledger-track {
   display: flex;
@@ -814,10 +815,10 @@ body.screen-lock, body.screen-lock #app { height: 100vh; height: 100dvh; overflo
   flex-direction: row;
   justify-content: space-between;
   align-items: center;
-  height: 3.95em;
+  height: 4.9em;
   font-size: 25px;
   font-weight: 700;
-  line-height: 1.32;
+  line-height: 1.65;
   color: #241f1b;
 }
 .l-name .lc { display: inline-block; }
@@ -851,7 +852,7 @@ body.screen-lock, body.screen-lock #app { height: 100vh; height: 100dvh; overflo
   display: flex;
   align-items: flex-start;
   justify-content: center;
-  padding: 40px 0 10px 0;
+  padding: 110px 0 10px 0;
 }
 .l-amount {
   writing-mode: vertical-rl;

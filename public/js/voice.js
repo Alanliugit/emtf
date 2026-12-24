@@ -53,17 +53,19 @@ function cnUpper(cents) {
 /* 组装一笔随礼的播报文案（可返回多条，逐句念）：
    个人：王建国 吊唁随礼 伍佰元
    共额团体：城东村委会 团体随礼，王建国、李秀英，共壹仟元
-   单额团体（每人各填各的）：逐条念，带单位名 —— 城东村委会 张三 吊唁随礼 贰佰元，城东村委会 李四 吊唁随礼 叁佰元 */
+   单额团体（每人各填各的）：先报一次单位名，再逐人报「人名 + 金额」 —— 城东村委会 团体随礼；钱一 吊唁随礼 贰佰元，孙二 吊唁随礼 叁佰元 */
 function giftSpeechLines(g) {
   const ms = (g.members || []).filter((m) => m && m.name);
   const isEachGroup = g.type === 'group' && g.amount_mode === 'each' && ms.length > 1;
 
   if (isEachGroup) {
-    return ms.map((m) => {
+    // 单额团体：单位/团体名只报一次，再逐人报「人名 + 金额」
+    const lines = g.group_name ? [`${g.group_name} 团体随礼`] : [];
+    ms.forEach((m) => {
       const upper = cnUpper(m.amount_cents);
-      const who = g.group_name ? `${g.group_name} ${m.name}` : m.name;
-      return upper ? `${who} 吊唁随礼 ${upper}` : `${who} 送花圈`;
+      lines.push(upper ? `${m.name} 吊唁随礼 ${upper}` : `${m.name} 送花圈`);
     });
+    return lines;
   }
 
   if (g.type === 'group' && g.group_name) {

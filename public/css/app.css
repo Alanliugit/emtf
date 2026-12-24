@@ -22,6 +22,8 @@
 }
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 html, body { margin: 0; padding: 0; overflow-x: hidden; }
+/* 防下拉回弹/下拉刷新放在真正的视口滚动元素 html 上；body 上若设 none 会阻断滚轮向视口链式滚动 */
+html { overscroll-behavior-y: none; }
 body {
   font-family: var(--font);
   background: var(--paper);
@@ -29,7 +31,6 @@ body {
   font-size: 15px;
   line-height: 1.55;
   -webkit-font-smoothing: antialiased;
-  overscroll-behavior-y: none;
 }
 button, input, select, textarea { font-family: inherit; font-size: inherit; color: inherit; }
 a { color: var(--accent); text-decoration: none; }

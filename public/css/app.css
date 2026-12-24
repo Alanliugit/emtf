@@ -710,7 +710,7 @@ table.print-table td.num, table.print-table th.num { text-align: right; font-var
 .voice-toggle.on { background: var(--green-soft); color: var(--green); border-color: #cfe3d8; }
 .voice-toggle.off { background: #f3f1ee; color: var(--ink-3); border-color: var(--line); }
 
-/* ========== v0.36 家属端 · 礼簿电子屏（单排从右往左无缝循环滚动，卡片按内容收紧、垂直居中） ========== */
+/* ========== v0.36.1 家属端 · 礼簿电子屏（单排从右往左无缝循环滚动，卡片满高拉伸） ========== */
 body.screen-lock, body.screen-lock #app { height: 100vh; height: 100dvh; overflow: hidden; }
 
 .screen-full {
@@ -768,7 +768,8 @@ body.screen-lock, body.screen-lock #app { height: 100vh; height: 100dvh; overflo
 .ledger-track {
   display: flex;
   flex: 0 0 auto;
-  align-items: center;
+  height: 100%;
+  align-items: stretch;
   animation: sf-scroll var(--sf-dur, 40s) linear infinite;
 }
 .ledger-track.no-scroll { animation: none; margin: 0 auto; }
@@ -778,8 +779,7 @@ body.screen-lock, body.screen-lock #app { height: 100vh; height: 100dvh; overflo
 }
 .ledger {
   flex: 0 0 auto;
-  height: auto;
-  max-height: 72vh;
+  height: 100%;
   min-width: 124px;
   margin-right: 14px;
   background: #fffdf8;
@@ -805,7 +805,7 @@ body.screen-lock, body.screen-lock #app { height: 100vh; height: 100dvh; overflo
   gap: 8px;
   align-items: center;
   justify-content: center;
-  padding: 8px 6px;
+  padding: 10px 6px;
 }
 .l-name {
   writing-mode: vertical-rl;
@@ -856,7 +856,7 @@ body.screen-lock, body.screen-lock #app { height: 100vh; height: 100dvh; overflo
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 8px 0;
+  padding: 10px 0;
 }
 .l-amount {
   writing-mode: vertical-rl;

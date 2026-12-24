@@ -1320,7 +1320,7 @@ async function openGiftForm(g, cb) {
             await api(`/api/gifts/${g.id}`, { method: 'PUT', body });
           } else {
             const res = await api('/api/gifts', { method: 'POST', body });
-            speakGift({ type, group_name: body.group_name, members: body.members, total_cents: body.total_cents });
+            speakGift({ type, amount_mode: mode, group_name: body.group_name, members: body.members, total_cents: body.total_cents });
             markVoiceSeen(res && res.id);
           }
           closeModal();
@@ -1402,12 +1402,27 @@ async function renderGiftScreen() {
 
   let gifts = [];
 
-  const nameCellHtml = (g) => {
-    const members = (g.members || []).map((m) => (m && m.name) || '').filter(Boolean);
+  /* 单额团体（每人各填各的）拆成每人一张个人卡；共额团体仍一张卡：单位名 + 成员名并排 */
+  const specsOf = (g) => {
+    const ms = (g.members || []).filter((m) => m && m.name);
+    const isEachGroup = g.type === 'group' && g.amount_mode === 'each' && ms.length > 1;
+    if (isEachGroup) {
+      return ms.map((m) => ({ g, name: m.name, cents: m.amount_cents, per: true }));
+    }
+    return [{ g, name: null, cents: g.total_cents, per: false }];
+  };
+
+  const nameCellHtml = (s) => {
+    const g = s.g;
+    if (s.per) {
+      return `<div class="l-name-cell"><div class="l-name">${esc(s.name)}</div></div>`;
+    }
     if (g.type === 'group' && g.group_name) {
+      const members = (g.members || []).map((m) => (m && m.name) || '').filter(Boolean);
       const mem = members.map((n) => `<div class="l-name m">${esc(n)}</div>`).join('');
       return `<div class="l-name-cell"><div class="l-name h">${esc(g.group_name)}</div>${mem}</div>`;
     }
+    const members = (g.members || []).map((m) => (m && m.name) || '').filter(Boolean);
     return `<div class="l-name-cell"><div class="l-name">${esc(members[0] || g.group_name || '—')}</div></div>`;
   };
 
@@ -1428,12 +1443,14 @@ async function renderGiftScreen() {
       fitMarquee();
       return;
     }
-    const cards = rows
-      .map((g) => {
-        const upper = cnUpper(g.total_cents) || '送花圈';
-        const num = g.total_cents > 0 ? money(g.total_cents) : '—';
+    const specs = rows.flatMap(specsOf);
+    const cards = specs
+      .map((s) => {
+        const g = s.g;
+        const upper = cnUpper(s.cents) || '送花圈';
+        const num = s.cents > 0 ? money(s.cents) : '—';
         return `<div class="ledger ${g.id === latestId ? 'latest' : ''}" data-gift-id="${g.id}">
-          ${nameCellHtml(g)}
+          ${nameCellHtml(s)}
           <div class="l-band-cell"><div class="l-band">奠仪</div></div>
           <div class="l-amount-cell"><div class="l-amount">${esc(upper)}</div></div>
           <div class="l-num-cell"><div class="l-num">${num}</div></div>

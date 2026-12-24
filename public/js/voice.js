@@ -50,20 +50,37 @@ function cnUpper(cents) {
   return s;
 }
 
-/* 组装一笔随礼的播报文案：
+/* 组装一笔随礼的播报文案（可返回多条，逐句念）：
    个人：王建国 吊唁随礼 伍佰元
-   团体：城东村委会 团体随礼，王建国、李秀英，共壹仟元 */
-function giftSpeechText(g) {
-  const ms = (g.members || []).map((m) => (m && m.name) || '').filter(Boolean);
-  const upper = cnUpper(g.total_cents);
-  if (g.type === 'group' && g.group_name) {
-    const names = ms.length ? ms.join('、') : '';
-    const head = `${g.group_name} 团体随礼`;
-    return names ? `${head}，${names}，共${upper}` : `${head}，共${upper}`;
+   共额团体：城东村委会 团体随礼，王建国、李秀英，共壹仟元
+   单额团体（每人各填各的）：逐条念，带单位名 —— 城东村委会 张三 吊唁随礼 贰佰元，城东村委会 李四 吊唁随礼 叁佰元 */
+function giftSpeechLines(g) {
+  const ms = (g.members || []).filter((m) => m && m.name);
+  const isEachGroup = g.type === 'group' && g.amount_mode === 'each' && ms.length > 1;
+
+  if (isEachGroup) {
+    return ms.map((m) => {
+      const upper = cnUpper(m.amount_cents);
+      const who = g.group_name ? `${g.group_name} ${m.name}` : m.name;
+      return upper ? `${who} 吊唁随礼 ${upper}` : `${who} 送花圈`;
+    });
   }
-  const name = ms[0] || g.group_name || '随礼人';
-  if (upper) return `${name} 吊唁随礼 ${upper}`;
-  return `${name} 送花圈`;
+
+  if (g.type === 'group' && g.group_name) {
+    const names = ms.map((m) => m.name).join('、');
+    const upper = cnUpper(g.total_cents);
+    const head = `${g.group_name} 团体随礼`;
+    if (upper) return [names ? `${head}，${names}，共${upper}` : `${head}，共${upper}`];
+    return [names ? `${head}，${names}，送花圈` : `${head} 送花圈`];
+  }
+
+  const name = (ms[0] && ms[0].name) || g.group_name || '随礼人';
+  const upper = cnUpper(g.total_cents);
+  return [upper ? `${name} 吊唁随礼 ${upper}` : `${name} 送花圈`];
+}
+
+function giftSpeechText(g) {
+  return giftSpeechLines(g).join('；');
 }
 
 function speakText(text) {
@@ -84,7 +101,7 @@ function speakText(text) {
 }
 
 function speakGift(g) {
-  speakText(giftSpeechText(g));
+  giftSpeechLines(g).forEach(speakText);
 }
 
 /* 全局语音播报：登录后在各页面后台监听新登记的 normal 礼金（家属、记账人都生效）。

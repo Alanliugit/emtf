@@ -1340,7 +1340,9 @@ async function openGiftForm(g, cb) {
       renderMembers();
 
       el.querySelector('[data-close2]').onclick = closeModal;
-      el.querySelector('[data-save]').onclick = async () => {
+      const saveBtn = el.querySelector('[data-save]');
+      saveBtn.onclick = async () => {
+        if (saveBtn.disabled) return;
         const type = typeEl.value;
         const mode = type === 'group' ? modeEl.value : 'each';
         const body = {
@@ -1373,6 +1375,7 @@ async function openGiftForm(g, cb) {
           body.packet_count = 0; packetDropped = true; dropReason = 'short';
         }
         try {
+          saveBtn.disabled = true;
           if (isEdit) {
             await api(`/api/gifts/${g.id}`, { method: 'PUT', body });
           } else {
@@ -1387,6 +1390,7 @@ async function openGiftForm(g, cb) {
           toast(packetDropped ? dropMsg : '已保存');
           cb && cb();
         } catch (e) {
+          saveBtn.disabled = false;
           toast(e.message);
         }
       };
@@ -1461,6 +1465,8 @@ async function renderGiftScreen() {
   </div>`;
 
   let gifts = [];
+  let cardsHtml = '';
+  let trackDoubled = false;
 
   /* 单额团体（每人各填各的）拆成每人一张个人卡；共额团体仍一张卡：单位名 + 成员名并排 */
   const specsOf = (g) => {
@@ -1507,7 +1513,7 @@ async function renderGiftScreen() {
       return;
     }
     const specs = rows.flatMap(specsOf);
-    const cards = specs
+    cardsHtml = specs
       .map((s) => {
         const g = s.g;
         const upper = cnUpper(s.cents) || '送花圈';
@@ -1520,18 +1526,29 @@ async function renderGiftScreen() {
         </div>`;
       })
       .join('');
-    /* 内容复制一份，配合 -50% 位移实现从右往左无缝循环 */
-    track.innerHTML = cards + cards;
+    /* 先只放一份，由 fitMarquee 按宽度决定是否复制一份循环滚动 */
+    track.innerHTML = cardsHtml;
+    trackDoubled = false;
     fitMarquee();
   };
 
   /* 始终从右往左循环滚动；按半份内容宽度和固定速度算一圈时长 */
   const fitMarquee = () => {
     const row = $('#sf-grid'), track = $('#sf-track');
-    if (!row || !track) return;
-    const half = track.scrollWidth / 2;
-    if (half <= 0) return;
+    if (!row || !track || !cardsHtml) return;
+    /* 先按单份内容判断宽度，避免上一次的双份影响测量 */
+    if (trackDoubled) { track.innerHTML = cardsHtml; trackDoubled = false; }
+    const one = track.scrollWidth;
+    if (one <= 0) return;
+    /* 一份内容就放得下：只显示一份、居中不滚动，避免出现重复名字 */
+    if (one <= row.clientWidth) {
+      track.classList.add('no-scroll');
+      return;
+    }
     track.classList.remove('no-scroll');
+    track.innerHTML = cardsHtml + cardsHtml;
+    trackDoubled = true;
+    const half = track.scrollWidth / 2;
     track.style.setProperty('--sf-dur', (half / 45) + 's');
   };
 

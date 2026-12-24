@@ -729,7 +729,24 @@ body.screen-lock, body.screen-lock #app { height: 100vh; height: 100dvh; overflo
   position: relative;
   overflow: hidden;
 }
+/* 细纱织纹底 */
+.screen-full::before {
+  content: ""; position: absolute; inset: 0; z-index: 0; pointer-events: none;
+  background-image:
+    repeating-linear-gradient(0deg, rgba(255,255,255,0.28) 0 1px, transparent 1px 3px),
+    repeating-linear-gradient(90deg, rgba(150,138,116,0.10) 0 1px, transparent 1px 3px);
+  background-size: 3px 3px;
+}
+/* 四方格五点式提花云头 */
+.screen-full::after {
+  content: ""; position: absolute; inset: 0; z-index: 0; pointer-events: none;
+  background-image: url("/img/cloud-pattern.svg");
+  background-size: 300px 300px;
+  background-position: center;
+}
 .screen-title {
+  position: relative;
+  z-index: 1;
   text-align: center;
   font-size: 34px;
   letter-spacing: 14px;
@@ -762,6 +779,8 @@ body.screen-lock, body.screen-lock #app { height: 100vh; height: 100dvh; overflo
 }
 /* 竖条队列：始终一排，从右往左无缝循环滚动；卡片保持自身宽度（团体卡不被压窄） */
 .ledger-row {
+  position: relative;
+  z-index: 1;
   flex: 1;
   min-height: 0;
   display: flex;

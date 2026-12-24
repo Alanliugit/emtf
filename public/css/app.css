@@ -710,24 +710,29 @@ table.print-table td.num, table.print-table th.num { text-align: right; font-var
 .voice-toggle.on { background: var(--green-soft); color: var(--green); border-color: #cfe3d8; }
 .voice-toggle.off { background: #f3f1ee; color: var(--ink-3); border-color: var(--line); }
 
-/* ========== v0.34 家属端 · 礼簿电子屏（竖条横排定稿） ========== */
+/* ========== v0.35 家属端 · 礼簿电子屏（竖条横排：电脑两行一屏 / 手机一行横滑） ========== */
+body.screen-lock, body.screen-lock #app { height: 100vh; height: 100dvh; overflow: hidden; }
+
 .screen-full {
-  min-height: 100vh;
+  height: 100vh;
+  height: 100dvh;
   background: #f4f1ea;
   color: #241f1b;
   font-family: "Songti SC", "STSong", "SimSun", serif;
-  padding: 26px 28px;
+  padding: 18px 24px 20px;
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 14px;
   position: relative;
+  overflow: hidden;
 }
 .screen-title {
   text-align: center;
-  font-size: 36px;
+  font-size: 34px;
   letter-spacing: 14px;
   font-weight: 700;
   color: #241f1b;
+  flex: 0 0 auto;
 }
 /* 悬浮控制条：默认隐藏，鼠标移动 / 触摸后出现 */
 .screen-ctrl {
@@ -752,20 +757,22 @@ table.print-table td.num, table.print-table th.num { text-align: right; font-var
   cursor: pointer;
   box-shadow: 0 2px 8px rgba(0,0,0,0.08);
 }
-/* 竖条队列：从左往右排，整块居中，放不下换行 */
+/* 竖条队列：卡片保持自身宽度（团体卡不被压窄）；宽屏换行两行，窄屏一行横滑 */
 .ledger-row {
+  flex: 1;
+  min-height: 0;
   display: flex;
   flex-wrap: wrap;
   gap: 14px;
   justify-content: center;
   align-items: stretch;
   align-content: center;
-  flex: 1;
   overflow: hidden;
 }
 .ledger {
   flex: 0 0 auto;
   min-width: 124px;
+  min-height: 46vh;
   background: #fffdf8;
   border: 1px solid #d9d0c1;
   border-radius: 10px;
@@ -784,47 +791,50 @@ table.print-table td.num, table.print-table th.num { text-align: right; font-var
 /* 格1 姓名（团体名 + 成员名，竖列并排） */
 .l-name-cell {
   flex: 1.7;
-  min-height: 280px;
+  min-height: 0;
   display: flex;
   gap: 8px;
   align-items: center;
   justify-content: center;
-  padding: 14px 8px;
+  padding: 10px 6px;
 }
 .l-name {
   writing-mode: vertical-rl;
   text-orientation: upright;
-  font-size: 28px;
+  font-size: 25px;
   font-weight: 700;
-  letter-spacing: 5px;
-  max-height: 280px;
+  letter-spacing: 3px;
+  line-height: 1.12;
+  max-height: 100%;
   color: #241f1b;
 }
-.l-name.m { font-weight: 600; letter-spacing: 5px; }
+.l-name.m { font-weight: 600; letter-spacing: 3px; }
 /* 团体单位名：同字号，暗朱红区分 */
 .l-name.h {
   writing-mode: vertical-rl;
   text-orientation: upright;
-  font-size: 28px;
+  font-size: 25px;
   font-weight: 700;
-  letter-spacing: 5px;
-  max-height: 280px;
+  letter-spacing: 3px;
+  line-height: 1.12;
+  max-height: 100%;
   color: #96302c;
 }
 
 /* 格2 奠仪（小格） */
 .l-band-cell {
-  height: 54px;
+  height: 48px;
   border-top: 1px solid #d9d0c1;
   border-bottom: 1px solid #d9d0c1;
   display: flex;
   align-items: center;
   justify-content: center;
+  flex: 0 0 auto;
 }
 .l-band {
   writing-mode: vertical-rl;
   text-orientation: upright;
-  font-size: 16px;
+  font-size: 15px;
   font-weight: 700;
   letter-spacing: 3px;
   color: #333942;
@@ -833,36 +843,47 @@ table.print-table td.num, table.print-table th.num { text-align: right; font-var
 /* 格3 大写金额（竖排） */
 .l-amount-cell {
   flex: 1.4;
-  min-height: 240px;
+  min-height: 0;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 12px 0;
+  padding: 10px 0;
 }
 .l-amount {
   writing-mode: vertical-rl;
   text-orientation: upright;
-  font-size: 28px;
+  font-size: 25px;
   font-weight: 700;
-  letter-spacing: 5px;
-  max-height: 230px;
+  letter-spacing: 3px;
+  line-height: 1.12;
+  max-height: 100%;
 }
 
 /* 格4 小写金额 */
 .l-num-cell {
-  height: 50px;
+  height: 46px;
   border-top: 1px solid #d9d0c1;
   display: flex;
   align-items: center;
   justify-content: center;
+  flex: 0 0 auto;
 }
-.l-num { font-size: 24px; color: #4a423a; }
+.l-num { font-size: 22px; font-weight: 700; color: #4a423a; }
 
 .sf-empty { width: 100%; text-align: center; color: var(--ink-3); padding: 60px 0; }
+
+/* 手机：一行卡片，放不下左右滑动，不上下滚动 */
 @media (max-width: 720px) {
-  .screen-title { font-size: 26px; letter-spacing: 8px; }
-  .ledger { min-width: 96px; }
-  .l-name, .l-name.h { font-size: 22px; }
-  .l-amount { font-size: 22px; }
-  .l-num { font-size: 18px; }
+  .screen-full { padding: 14px 14px 16px; gap: 10px; }
+  .screen-title { font-size: 24px; letter-spacing: 8px; }
+  .ledger-row {
+    flex-wrap: nowrap;
+    justify-content: flex-start;
+    overflow-x: auto;
+    overflow-y: hidden;
+  }
+  .ledger { min-width: 104px; min-height: 100%; }
+  .l-name, .l-name.h { font-size: 21px; }
+  .l-amount { font-size: 21px; }
+  .l-num { font-size: 17px; }
 }

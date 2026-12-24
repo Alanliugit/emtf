@@ -92,6 +92,9 @@ function speakGift(g) {
 let voiceWatchTimer = null;
 const voiceSeen = new Set();
 
+/* 第一次轮询只静默记录已有礼金，不念旧礼；之后只播报新出现的 normal 礼金 */
+let voiceBaselineDone = false;
+
 async function pollGiftsForVoice() {
   try {
     const r = await api('/api/gifts');
@@ -99,6 +102,11 @@ async function pollGiftsForVoice() {
     // 大屏页面由大屏自己负责「新登记高亮 + 播报」，这里只把已有礼金记入已见，避免退出大屏后重复念
     if (typeof S !== 'undefined' && S.route === 'screen') {
       for (const g of items) voiceSeen.add(g.id);
+      return;
+    }
+    if (!voiceBaselineDone) {
+      for (const g of items) voiceSeen.add(g.id);
+      voiceBaselineDone = true;
       return;
     }
     for (const g of items) {
@@ -113,6 +121,7 @@ async function pollGiftsForVoice() {
 function startGiftVoiceWatcher() {
   if (voiceWatchTimer) return;
   voiceSeen.clear();
+  voiceBaselineDone = false;
   pollGiftsForVoice();
   voiceWatchTimer = setInterval(pollGiftsForVoice, 3000);
 }
@@ -121,6 +130,7 @@ function stopGiftVoiceWatcher() {
   clearInterval(voiceWatchTimer);
   voiceWatchTimer = null;
   voiceSeen.clear();
+  voiceBaselineDone = false;
 }
 
 /* 登记后本机已当场播报，把这条记进已播报集合，避免轮询再次播报 */

@@ -1387,6 +1387,7 @@ async function openGiftDetail(x) {
 async function renderGiftScreen() {
   if (!isFamily()) { location.hash = '#/home'; S.route = 'home'; return renderHome(); }
 
+  document.body.classList.add('screen-lock');
   $('#app').innerHTML = `
   <div class="screen-full">
     <div class="screen-ctrl" id="screen-ctrl">
@@ -1476,11 +1477,26 @@ async function renderGiftScreen() {
     clearTimeout(ctrlTimer);
     document.removeEventListener('mousemove', showCtrl);
     document.removeEventListener('touchstart', showCtrl);
+    document.removeEventListener('touchend', retryFullscreen);
+    document.body.classList.remove('screen-lock');
   };
 
   // 进入全屏，并尝试锁定横屏（部分手机浏览器不允许锁方向，保持横屏布局即可）
-  try { if (document.documentElement.requestFullscreen) await document.documentElement.requestFullscreen(); } catch {}
-  try { if (screen.orientation && screen.orientation.lock) await screen.orientation.lock('landscape'); } catch {}
+  const enterFullscreen = async () => {
+    try {
+      if (document.documentElement.requestFullscreen && !document.fullscreenElement) {
+        await document.documentElement.requestFullscreen();
+      }
+    } catch {}
+    try { if (screen.orientation && screen.orientation.lock) await screen.orientation.lock('landscape'); } catch {}
+  };
+  // 浏览器要求全屏必须来自用户手势：若自动进入失败，首次触摸屏幕时再补一次
+  const retryFullscreen = () => {
+    if (document.fullscreenElement) return;
+    enterFullscreen();
+  };
+  await enterFullscreen();
+  document.addEventListener('touchend', retryFullscreen, { once: true });
 
   $('[data-screen-exit]').onclick = async () => {
     cleanup();

@@ -42,7 +42,7 @@ h1, h2, h3, h4 { margin: 0; font-weight: 600; letter-spacing: 0.2px; }
 .sidebar {
   width: 236px; flex: 0 0 236px; background: var(--surface);
   border-right: 1px solid var(--line); padding: 22px 14px; position: sticky; top: 0; height: 100vh;
-  display: flex; flex-direction: column; gap: 6px;
+  display: flex; flex-direction: column; gap: 6px; overflow-y: auto;
 }
 .brand { padding: 0 10px 18px; }
 .brand .logo { font-size: 19px; font-weight: 700; letter-spacing: 3px; color: var(--accent); }
@@ -391,6 +391,10 @@ input[type="number"] { -moz-appearance: textfield; }
 @media (min-width: 761px) {
   .tabbar { display: none; }
   .sidebar { display: flex; }
+  /* 桌面端：整页固定一屏，只有右侧主内容区滚动，左侧栏固定不跟随 */
+  .shell { height: 100vh; overflow: hidden; }
+  .sidebar { position: static; height: 100vh; }
+  .main { height: 100vh; overflow-y: auto; }
 }
 
 /* ---------- 打印 ---------- */

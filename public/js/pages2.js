@@ -619,7 +619,10 @@ async function renderCigs(silent) {
               </div>
               <div style="text-align:right">
                 <div class="amt" style="font-size:17px">${x.left} <span class="muted" style="font-size:12px">${esc(x.unit || '包')}</span></div>
-                ${isWriter() ? `<button class="btn btn-sm" data-out="${x.id}" style="margin-top:6px">领用</button>` : ''}
+                ${isWriter() ? `<div style="margin-top:6px;display:flex;gap:6px;justify-content:flex-end;flex-wrap:wrap">
+                  <button class="btn btn-sm" data-edit="${x.id}">编辑</button>
+                  <button class="btn btn-sm" data-out="${x.id}">领用</button>
+                </div>` : ''}
               </div>
             </div>`
                 )
@@ -664,7 +667,10 @@ async function renderCigs(silent) {
             <div class="field"><label>单位</label><input class="input" id="cg-unit" value="包"></div>
           </div>
           <div class="field"><label>入库日期</label><input class="input" id="cg-date" type="date" value="${todayStr()}"></div>
-          <div class="field"><label>入库人</label><input class="input" id="cg-buyer" placeholder="选填"></div>`,
+          <div class="grid2">
+            <div class="field"><label>入库人</label><input class="input" id="cg-buyer" placeholder="选填"></div>
+            <div class="field"><label>备注</label><input class="input" id="cg-note" placeholder="选填"></div>
+          </div>`,
         foot: `<button class="btn btn-block" data-c>取消</button><button class="btn btn-primary btn-block" data-s>保存</button>`,
         onMount: (el) => {
           el.querySelector('[data-c]').onclick = closeModal;
@@ -678,6 +684,7 @@ async function renderCigs(silent) {
                   unit: el.querySelector('#cg-unit').value.trim() || '包',
                   entry_date: el.querySelector('#cg-date').value,
                   buyer: el.querySelector('#cg-buyer').value.trim(),
+                  note: el.querySelector('#cg-note').value.trim(),
                 },
               });
               closeModal();
@@ -690,6 +697,69 @@ async function renderCigs(silent) {
         },
       });
     };
+
+  $$('[data-edit]').forEach((b) => {
+    b.onclick = () => {
+      const it = items.find((x) => x.id === b.dataset.edit);
+      if (!it) return;
+      const used = it.used || 0, wait = it.waiting || 0;
+      sheet({
+        title: '编辑入库 · ' + it.name,
+        body: `
+          <div class="field"><label>品牌</label><input class="input" id="cg-name" value="${esc(it.name)}"></div>
+          <div class="grid2">
+            <div class="field"><label>数量</label><input class="input" id="cg-qty" type="number" inputmode="decimal" value="${it.qty}"></div>
+            <div class="field"><label>单位</label><input class="input" id="cg-unit" value="${esc(it.unit || '包')}"></div>
+          </div>
+          <div class="field"><label>入库日期</label><input class="input" id="cg-date" type="date" value="${it.entry_date || todayStr()}"></div>
+          <div class="grid2">
+            <div class="field"><label>入库人</label><input class="input" id="cg-buyer" value="${esc(it.buyer || '')}"></div>
+            <div class="field"><label>备注</label><input class="input" id="cg-note" value="${esc(it.note || '')}"></div>
+          </div>
+          <div class="inline-hint" id="cg-warn" style="display:none;color:#a02121;font-weight:600"></div>
+          <div class="inline-hint">已领 ${used}${wait ? ` · 待确认 ${wait}` : ''} ${esc(it.unit || '包')}</div>`,
+        foot: `<button class="btn btn-block" data-c>取消</button><button class="btn btn-primary btn-block" data-s>保存</button>`,
+        onMount: (el) => {
+          el.querySelector('[data-c]').onclick = closeModal;
+          const qi = el.querySelector('#cg-qty');
+          const warn = el.querySelector('#cg-warn');
+          const check = () => {
+            const v = Number(qi.value) || 0;
+            if (v <= 0) { warn.style.display = 'block'; warn.textContent = '请填写数量'; return false; }
+            if (v < used + wait) {
+              warn.style.display = 'block';
+              warn.textContent = '调小后库存不足：已领 ' + used + '、待确认 ' + wait + '，余量按 0 计，领用记录不会删除。';
+            } else { warn.style.display = 'none'; }
+            return true;
+          };
+          qi.oninput = check;
+          qi.onchange = check;
+          check();
+          el.querySelector('[data-s]').onclick = async () => {
+            if (!check()) return;
+            try {
+              await api(`/api/cigs/${b.dataset.edit}`, {
+                method: 'PUT',
+                body: {
+                  name: el.querySelector('#cg-name').value.trim(),
+                  qty: Number(qi.value) || 0,
+                  unit: el.querySelector('#cg-unit').value.trim() || '包',
+                  entry_date: el.querySelector('#cg-date').value,
+                  buyer: el.querySelector('#cg-buyer').value.trim(),
+                  note: el.querySelector('#cg-note').value.trim(),
+                },
+              });
+              closeModal();
+              toast('已修改');
+              renderCigs();
+            } catch (e) {
+              toast(e.message);
+            }
+          };
+        },
+      });
+    };
+  });
 
   $$('[data-out]').forEach((b) => {
     b.onclick = () => {

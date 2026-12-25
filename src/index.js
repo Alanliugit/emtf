@@ -1052,6 +1052,29 @@ async function route(request, env, url) {
     return ok({ id });
   }
 
+  if (p.match(/^\/api\/cigs\/[^/]+$/) && m === 'PUT') {
+    if (!isWriter) return bad('家属账号为只读，不能记账', 403);
+    const id = p.split('/')[3];
+    const g = await env.DB.prepare('SELECT * FROM cigarettes WHERE id = ? AND case_id = ?').bind(id, c.id).first();
+    if (!g) return bad('该香烟不在台账里', 404);
+    const b = await body();
+    const name = String(b.name || '').trim().slice(0, 30);
+    if (!name) return bad('请填写香烟品牌');
+    const qty = Number(b.qty) || 0;
+    if (qty <= 0) return bad('请填写数量');
+    const day = /^\d{4}-\d{2}-\d{2}$/.test(String(b.entry_date || '')) ? b.entry_date : (g.entry_date || todayIso());
+    const unit = String(b.unit || g.unit || '包').slice(0, 4);
+    const buyer = String((b.buyer ?? g.buyer) || '').slice(0, 20);
+    const note = String((b.note ?? g.note) || '').slice(0, 200);
+    await assertDayWritable(env, c.id, day);
+    // A 方案：调小入库数量导致不够覆盖已领/待领时不拦截，余量由前端按 0 计，领用记录保留
+    await env.DB.prepare(
+      'UPDATE cigarettes SET name=?, unit=?, qty=?, entry_date=?, buyer=?, note=? WHERE id=? AND case_id=?'
+    ).bind(name, unit, qty, day, buyer, note, id, c.id).run();
+    await audit(env, c.id, user.id, 'cig.in.edit', `${name} ${qty}`);
+    return ok({ id });
+  }
+
   if (p.match(/^\/api\/cigs\/[^/]+\/logs$/) && m === 'POST') {
     await ensureCigSchema(env);
     if (!isWriter) return bad('家属账号为只读，不能记账', 403);

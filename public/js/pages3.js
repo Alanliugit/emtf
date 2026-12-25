@@ -154,7 +154,7 @@ async function exportExcel() {
   /* 分摊结算 */
   if ((d.settlement && d.settlement.items && d.settlement.items.length)) {
     const st = d.settlement;
-    const sAoa = [['序号', '姓名', '垫付(元)', st.status === 'loss' ? '应摊缺口(元)' : '应分结余(元)', '最终应领(元)', '需补(元)', '说明']];
+    const sAoa = [['序号', '姓名', '出资(元)', st.status === 'loss' ? '应摊缺口(元)' : '应分结余(元)', '最终应领(元)', '需补(元)', '说明']];
     st.items.forEach((x, i) =>
       sAoa.push([
         i + 1, x.name, yuanNum(x.pay_cents),
@@ -420,7 +420,6 @@ async function printSplitSettlement() {
     const st = d.settlement || {};
     const items = st.items || [];
     const isLoss = st.status === 'loss';
-    const un = st.unmatched || { count: 0, sum: 0 };
     const net = st.net_cents || 0;
     const rows = items
       .map(
@@ -431,18 +430,17 @@ async function printSplitSettlement() {
         <td class="num">${x.kind === 'pay' ? '需补 ' + money(x.need_pay, false) : money(x.final_cents, false)}</td>
       </tr>`
       )
-      .join('') || '<tr><td colspan="5" style="text-align:center;color:#888">无分摊人</td></tr>';
+      .join('') || '<tr><td colspan="5" style="text-align:center;color:#888">无出资人</td></tr>';
     doPrint(w, `
       ${printHead('分摊结算单', S.caseInfo)}
       <table class="print-table" style="margin-bottom:12px">
         <tr><th style="width:110px">礼金合计</th><td class="num">${money(st.income_cents, false)}</td><th style="width:110px">支出合计</th><td class="num">${money(st.expense_cents, false)}</td></tr>
-        <tr><th>${isLoss ? '亏损缺口' : '收支结余'}</th><td class="num">${money(Math.abs(net), false)}</td><th>分摊人数</th><td class="num">${st.partner_count || 0}</td></tr>
+        <tr><th>${isLoss ? '亏损缺口' : '收支结余'}</th><td class="num">${money(Math.abs(net), false)}</td><th>人均应摊</th><td class="num">${money(st.per_expense_cents || 0, false)}</td></tr>
       </table>
       <table class="print-table">
-        <tr><th style="width:40px">序</th><th>姓名</th><th class="num">垫付(元)</th><th class="num">${isLoss ? '应摊缺口(元)' : '应分结余(元)'}</th><th class="num">最终应领(元)</th></tr>
+        <tr><th style="width:40px">序</th><th>姓名</th><th class="num">出资(元)</th><th class="num">${isLoss ? '应摊缺口(元)' : '应分结余(元)'}</th><th class="num">最终应领(元)</th></tr>
         ${rows}
       </table>
-      ${un.count ? `<div class="tip" style="margin-top:10px">另有 ${un.count} 笔支出（${money(un.sum, false)} 元）采购人未标注，未计入垫付。</div>` : ''}
       <div style="display:flex;gap:50px;margin-top:46px;font-size:13px">
         <div>记账人签字：________________</div><div>家属签字：________________</div><div>日期：________________</div>
       </div>`);

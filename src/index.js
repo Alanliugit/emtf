@@ -150,6 +150,16 @@ async function ensurePartnerSchema(env) {
          )`
       ).run();
     }
+    const { results: cResults } = await env.DB.prepare("SELECT name FROM pragma_table_info('partner_contributions')").all();
+    if (!cResults.length) {
+      await env.DB.prepare(
+        `CREATE TABLE IF NOT EXISTS partner_contributions (
+           id TEXT PRIMARY KEY, case_id TEXT NOT NULL, partner_id TEXT NOT NULL,
+           amount_cents INTEGER NOT NULL DEFAULT 0, note TEXT, entry_date TEXT NOT NULL,
+           created_by TEXT, created_at TEXT NOT NULL
+         )`
+      ).run();
+    }
     partnerSchemaReady = true;
   } catch (e) {
     // 下次请求再试
@@ -293,39 +303,36 @@ async function partnerSettlement(env, c) {
   const G = Number(inc?.s) || 0;
   const E = (Number(expAgg?.s) || 0) + rpMoney;
 
-  const buyerRows = (
+  const contribRows = (
     await env.DB.prepare(
-      `SELECT buyer, COALESCE(SUM(total_cents),0) s, COUNT(*) n FROM expenses
-       WHERE case_id = ? AND status = 'normal' GROUP BY buyer`
+      `SELECT id, partner_id, amount_cents, note, entry_date FROM partner_contributions
+       WHERE case_id = ? ORDER BY entry_date ASC, created_at ASC`
     ).bind(caseId).all()
   ).results;
 
-  const nameSet = new Set(partners.map((p) => p.name));
-  const pMap = {};
-  const unmatched = { count: 0, sum: 0, buyers: [] };
-  for (const r of buyerRows) {
-    const b = String(r.buyer || '').trim();
-    if (!b || !nameSet.has(b)) {
-      unmatched.count += Number(r.n) || 0;
-      unmatched.sum += Number(r.s) || 0;
-      unmatched.buyers.push({ buyer: b, count: Number(r.n) || 0, sum: Number(r.s) || 0 });
-      continue;
-    }
-    pMap[b] = pMap[b] || { cents: 0, count: 0 };
-    pMap[b].cents += Number(r.s) || 0;
-    pMap[b].count += Number(r.n) || 0;
+  const cMap = {};
+  for (const r of contribRows) {
+    cMap[r.partner_id] = cMap[r.partner_id] || [];
+    cMap[r.partner_id].push({
+      id: r.id,
+      amount_cents: Number(r.amount_cents) || 0,
+      note: r.note || '',
+      entry_date: r.entry_date || '',
+    });
   }
 
   const n = partners.length;
   const S = G - E;
   const items = partners.map((p) => {
-    const pay = pMap[p.name] || { cents: 0, count: 0 };
+    const list = cMap[p.id] || [];
+    const pay = list.reduce((s, x) => s + x.amount_cents, 0);
     return {
       id: p.id,
       name: p.name,
       note: p.note || '',
-      pay_cents: pay.cents,
-      expense_count: pay.count,
+      pay_cents: pay,
+      contribution_count: list.length,
+      contributions: list,
       share_cents: 0,
       gap_cents: 0,
       final_cents: 0,
@@ -367,8 +374,8 @@ async function partnerSettlement(env, c) {
     rp_money: rpMoney,
     net_cents: S,
     partner_count: n,
+    per_expense_cents: n > 0 ? Math.floor(E / n) : 0,
     items,
-    unmatched,
     status: S >= 0 ? 'profit' : 'loss',
   };
 }
@@ -1114,8 +1121,61 @@ async function route(request, env, url) {
     const id = p.split('/')[3];
     const row = await env.DB.prepare('SELECT * FROM partners WHERE id = ? AND case_id = ?').bind(id, c.id).first();
     if (!row) return bad('分摊人不存在', 404);
+    await env.DB.prepare('DELETE FROM partner_contributions WHERE partner_id = ? AND case_id = ?').bind(id, c.id).run();
     await env.DB.prepare('DELETE FROM partners WHERE id = ? AND case_id = ?').bind(id, c.id).run();
     await audit(env, c.id, user.id, 'partner.delete', row.name);
+    return ok();
+  }
+
+  const contribMatch = p.match(/^\/api\/partners\/([^/]+)\/contributions(?:\/([^/]+))?$/);
+
+  if (contribMatch && m === 'POST') {
+    if (!isWriter) return bad('家属账号为只读，不能记账', 403);
+    await ensurePartnerSchema(env);
+    const pid = contribMatch[1];
+    const partner = await env.DB.prepare('SELECT * FROM partners WHERE id = ? AND case_id = ?').bind(pid, c.id).first();
+    if (!partner) return bad('分摊人不存在', 404);
+    const b = await body();
+    const amount = Math.round(Number(b.amount_cents) || 0);
+    if (amount <= 0) return bad('请填写出资金额');
+    const day = String(b.entry_date || todayIso());
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return bad('请选择出资日期');
+    const id = crypto.randomUUID();
+    await env.DB.prepare(
+      'INSERT INTO partner_contributions (id,case_id,partner_id,amount_cents,note,entry_date,created_by,created_at) VALUES (?,?,?,?,?,?,?,?)'
+    ).bind(id, c.id, pid, amount, String(b.note || '').slice(0, 60), day, user.id, nowIso()).run();
+    await audit(env, c.id, user.id, 'partner.contribution', `${partner.name} ${amount}`);
+    return ok({ id });
+  }
+
+  if (contribMatch && m === 'PUT') {
+    if (!isWriter) return bad('家属账号为只读，不能记账', 403);
+    await ensurePartnerSchema(env);
+    const cid = contribMatch[2];
+    if (!cid) return bad('出资记录不存在', 404);
+    const row = await env.DB.prepare('SELECT * FROM partner_contributions WHERE id = ? AND case_id = ?').bind(cid, c.id).first();
+    if (!row) return bad('出资记录不存在', 404);
+    const b = await body();
+    const amount = Math.round(Number(b.amount_cents ?? row.amount_cents) || 0);
+    if (amount <= 0) return bad('请填写出资金额');
+    const day = String(b.entry_date || row.entry_date);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return bad('请选择出资日期');
+    await env.DB.prepare(
+      'UPDATE partner_contributions SET amount_cents=?, note=?, entry_date=? WHERE id=? AND case_id=?'
+    ).bind(amount, String((b.note ?? row.note) || '').slice(0, 60), day, cid, c.id).run();
+    await audit(env, c.id, user.id, 'partner.contribution.update', `${row.partner_id} ${amount}`);
+    return ok();
+  }
+
+  if (contribMatch && m === 'DELETE') {
+    if (!isWriter) return bad('家属账号为只读，不能记账', 403);
+    await ensurePartnerSchema(env);
+    const cid = contribMatch[2];
+    if (!cid) return bad('出资记录不存在', 404);
+    const row = await env.DB.prepare('SELECT * FROM partner_contributions WHERE id = ? AND case_id = ?').bind(cid, c.id).first();
+    if (!row) return bad('出资记录不存在', 404);
+    await env.DB.prepare('DELETE FROM partner_contributions WHERE id = ? AND case_id = ?').bind(cid, c.id).run();
+    await audit(env, c.id, user.id, 'partner.contribution.delete', `${row.partner_id} ${row.amount_cents}`);
     return ok();
   }
 
@@ -1685,6 +1745,7 @@ async function route(request, env, url) {
       env.DB.prepare('DELETE FROM cigarettes WHERE case_id=?').bind(c.id),
       env.DB.prepare('DELETE FROM day_settlements WHERE case_id=?').bind(c.id),
       env.DB.prepare('DELETE FROM approvals WHERE case_id=?').bind(c.id),
+      env.DB.prepare('DELETE FROM partner_contributions WHERE case_id=?').bind(c.id),
       env.DB.prepare('DELETE FROM partners WHERE case_id=?').bind(c.id),
       env.DB.prepare('DELETE FROM audit WHERE case_id=?').bind(c.id),
       env.DB.prepare('DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE case_id=?)').bind(c.id),

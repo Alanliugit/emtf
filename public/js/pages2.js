@@ -850,7 +850,7 @@ async function renderCigs(silent) {
 /* ================= 分摊结算 ================= */
 function openPartnerForm(p) {
   sheet({
-    title: p ? '修改分摊人' : '添加出资人',
+    title: p ? '修改出资人' : '添加出资人',
     body: `
       <div class="field"><label>姓名 / 称呼</label><input class="input" id="pt-name" placeholder="如 老大 / 老二 / 张三" value="${p ? esc(p.name) : ''}"></div>
       <div class="field"><label>备注（选填）</label><input class="input" id="pt-note" placeholder="如 长子 / 次子" value="${p ? esc(p.note || '') : ''}"></div>`,
@@ -874,6 +874,34 @@ function openPartnerForm(p) {
   });
 }
 
+function openContribForm(partner, entry) {
+  sheet({
+    title: entry ? '修改出资' : '记一笔出资',
+    body: `
+      <div class="field"><label>金额（元）</label><input class="input" id="ct-amount" type="number" inputmode="decimal" step="0.01" placeholder="如 500" value="${entry ? entry.amount_cents / 100 : ''}"></div>
+      <div class="field"><label>日期</label><input class="input" id="ct-date" type="date" value="${entry ? entry.entry_date : todayStr()}"></div>
+      <div class="field"><label>备注（选填）</label><input class="input" id="ct-note" placeholder="如 酒席钱 / 香烟 / 抬工" value="${entry ? esc(entry.note || '') : ''}"></div>`,
+    foot: `<button class="btn btn-block" data-c>取消</button><button class="btn btn-primary btn-block" data-s>保存</button>`,
+    onMount: (el) => {
+      el.querySelector('[data-c]').onclick = closeModal;
+      el.querySelector('[data-s]').onclick = async () => {
+        const amount_cents = Math.round((parseFloat(el.querySelector('#ct-amount').value) || 0) * 100);
+        if (amount_cents <= 0) return toast('请填写出资金额');
+        const entry_date = el.querySelector('#ct-date').value || todayStr();
+        const note = el.querySelector('#ct-note').value.trim();
+        try {
+          if (entry) await api(`/api/partners/${partner.id}/contributions/${entry.id}`, { method: 'PUT', body: { amount_cents, entry_date, note } });
+          else await api(`/api/partners/${partner.id}/contributions`, { method: 'POST', body: { amount_cents, entry_date, note } });
+          closeModal();
+          renderSplit();
+        } catch (e) {
+          toast(e.message);
+        }
+      };
+    },
+  });
+}
+
 async function renderSplit(silent) {
   if (!silent) await viewShell('分摊结算');
   const content = $('#content');
@@ -887,50 +915,60 @@ async function renderSplit(silent) {
   const st = d.settlement || {};
   const items = st.items || [];
   const isLoss = st.status === 'loss';
-  const un = st.unmatched || { count: 0, sum: 0 };
   const net = st.net_cents || 0;
   const n = st.partner_count || 0;
+  const perExp = st.per_expense_cents || 0;
 
   content.innerHTML = `
     <div class="stats">
       <div class="stat income"><div class="k">礼金合计</div><div class="v">${money(st.income_cents)}</div><div class="d">全部进公账</div></div>
       <div class="stat expense"><div class="k">支出合计</div><div class="v">${money(st.expense_cents)}</div><div class="d">含回礼红包 ${money(st.rp_money || 0)}</div></div>
       <div class="stat ${isLoss ? '' : 'balance'}"><div class="k">${isLoss ? '亏损缺口' : '收支结余'}</div><div class="v">${money(Math.abs(net))}</div><div class="d">${isLoss ? `不足部分由 ${n} 人平摊` : `结余由 ${n} 人平分`}</div></div>
-      <div class="stat"><div class="k">分摊人数</div><div class="v">${n}</div><div class="d">共同操办</div></div>
+      <div class="stat"><div class="k">分摊人数</div><div class="v">${n}</div><div class="d">人均应摊 ${money(perExp)}</div></div>
     </div>
 
-    ${un.count ? `<div class="notice" style="margin-top:12px">有 <b>${un.count}</b> 笔支出（${money(un.sum)}）采购人未填或不在名单内，垫付未计入任何人，可回支出页补填采购人。</div>` : ''}
-
     <div class="card">
-      <div class="card-head"><h3>分摊名单</h3>${isWriter() ? '<button class="btn btn-sm" data-add>＋ 添加出资人</button>' : ''}</div>
+      <div class="card-head"><h3>出资人</h3>${isWriter() ? '<button class="btn btn-sm" data-add>＋ 添加出资人</button>' : ''}</div>
       ${items.length
         ? `<div class="list">
         ${items.map((x) => `
-          <div class="row" style="padding-left:0;padding-right:0">
+          <div class="row" style="padding-left:0;padding-right:0;flex-wrap:wrap;gap:8px">
             <div class="grow">
               <div class="t">${esc(x.name)}${x.note ? ` <span class="muted">· ${esc(x.note)}</span>` : ''}</div>
-              <div class="s">垫付 ${money(x.pay_cents)} · ${x.expense_count} 笔支出</div>
+              <div class="s">已出资 ${money(x.pay_cents)} · ${x.contribution_count || 0} 笔</div>
+              ${(x.contributions || []).map((c) => `
+                <div class="s" style="margin-top:4px;display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+                  <span>${c.entry_date}</span><span>${money(c.amount_cents)}</span>${c.note ? `<span class="muted">${esc(c.note)}</span>` : ''}
+                  ${isWriter() ? `<span style="margin-left:auto;display:flex;gap:6px">
+                    <button class="btn btn-sm" data-cedit="${c.id}">改</button>
+                    <button class="btn btn-sm" data-cdel="${c.id}">删</button>
+                  </span>` : ''}
+                </div>`).join('')}
+              ${!x.contribution_count ? `<div class="s muted" style="margin-top:4px">还没有记出资</div>` : ''}
             </div>
             <div style="text-align:right;min-width:120px">
               <div class="amt" style="color:${x.kind === 'pay' ? '#a02121' : 'var(--ink)'}">${x.kind === 'pay' ? '需补 ' + money(x.need_pay) : '应领 ' + money(x.final_cents)}</div>
               <div class="s" style="margin-top:2px">${isLoss ? '应摊缺口 ' + money(x.gap_cents) : '应分结余 ' + money(x.share_cents)}</div>
             </div>
-            ${isWriter() ? `<div style="display:flex;gap:6px;align-items:center">
-              <button class="btn btn-sm" data-edit="${x.id}">编辑</button>
-              <button class="btn btn-sm" data-del="${x.id}">删除</button>
+            ${isWriter() ? `<div style="display:flex;flex-direction:column;gap:6px;align-items:flex-end">
+              <button class="btn btn-sm" data-cadd="${x.id}">＋ 记一笔出资</button>
+              <div style="display:flex;gap:6px">
+                <button class="btn btn-sm" data-edit="${x.id}">编辑</button>
+                <button class="btn btn-sm" data-del="${x.id}">删除</button>
+              </div>
             </div>` : ''}
           </div>`).join('')}
       </div>`
-        : `<div class="empty" style="padding:26px">还没有分摊人<br><span class="muted">把共同出钱操办的兄弟/子女登记进来，垫付按支出里的采购人自动汇总</span></div>`}
+        : `<div class="empty" style="padding:26px">还没有出资人<br><span class="muted">把共同出钱操办的兄弟/子女登记进来，再在每人名下记出资</span></div>`}
     </div>
 
     <div class="card">
       <div class="card-head"><h3>结算说明</h3></div>
       <div class="muted" style="line-height:1.8">
         ${isLoss
-          ? `礼金不够办丧事，缺口 ${money(Math.abs(net))} 由 ${n} 人平摊；每人先收回垫付，再扣掉自己应摊的缺口。`
-          : `结余 ${money(net)} 由 ${n} 人平分；每人先收回自己的垫付，再分得一份结余。`}
-        <br>垫付金额来自「支出/采购」里的采购人；待审批、驳回、作废的支出不计入。
+          ? `礼金不够办丧事，缺口 ${money(Math.abs(net))} 由 ${n} 人平摊；每人先收回自己的出资，再扣掉应摊缺口。`
+          : `结余 ${money(net)} 由 ${n} 人平分；每人先收回自己的出资，再分得一份结余。`}
+        <br>支出默认按人头平分；每人名下的出资可记多笔，记多了退、记少了补。
       </div>
       <div class="btn-row" style="margin-top:12px">
         <button class="btn" data-psplit>打印分摊结算单</button>
@@ -943,7 +981,7 @@ async function renderSplit(silent) {
   $$('[data-edit]').forEach((b) => (b.onclick = () => openPartnerForm(items.find((x) => x.id === b.dataset.edit))));
   $$('[data-del]').forEach((b) => (b.onclick = async () => {
     const it = items.find((x) => x.id === b.dataset.del);
-    const okd = await confirmSheet('删除分摊人', `确定把 <b>${esc(it.name)}</b> 从名单里删掉吗？已记的支出不会改动，只是不再参与分摊。`, '删除', true);
+    const okd = await confirmSheet('删除出资人', `确定把 <b>${esc(it.name)}</b> 从名单里删掉吗？名下的出资记录也会一并删除。`, '删除', true);
     if (!okd) return;
     try {
       await api(`/api/partners/${it.id}`, { method: 'DELETE' });
@@ -953,6 +991,27 @@ async function renderSplit(silent) {
       toast(e.message);
     }
   }));
+  $$('[data-cadd]').forEach((b) => (b.onclick = () => openContribForm(items.find((x) => x.id === b.dataset.cadd), null)));
+  $$('[data-cedit]').forEach((b) => {
+    const it = items.find((x) => x.id === b.dataset.cedit);
+    const entry = (it.contributions || []).find((c) => c.id === b.dataset.cedit);
+    b.onclick = () => openContribForm(it, entry);
+  });
+  $$('[data-cdel]').forEach((b) => {
+    const it = items.find((x) => x.contributions.some((c) => c.id === b.dataset.cdel));
+    const entry = (it.contributions || []).find((c) => c.id === b.dataset.cdel);
+    b.onclick = async () => {
+      const okd = await confirmSheet('删除出资记录', `确定删除这笔 ${entry.entry_date} ${money(entry.amount_cents)} 的出资吗？`, '删除', true);
+      if (!okd) return;
+      try {
+        await api(`/api/partners/${it.id}/contributions/${entry.id}`, { method: 'DELETE' });
+        toast('已删除');
+        renderSplit();
+      } catch (e) {
+        toast(e.message);
+      }
+    };
+  });
   const pb = $('[data-psplit]');
   if (pb) pb.onclick = () => printSplitSettlement();
 }

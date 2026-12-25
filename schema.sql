@@ -194,6 +194,17 @@ CREATE TABLE partners (
   created_at TEXT NOT NULL
 );
 
+CREATE TABLE partner_contributions (
+  id TEXT PRIMARY KEY,
+  case_id TEXT NOT NULL,
+  partner_id TEXT NOT NULL,
+  amount_cents INTEGER NOT NULL DEFAULT 0,
+  note TEXT,
+  entry_date TEXT NOT NULL,
+  created_by TEXT,
+  created_at TEXT NOT NULL
+);
+
 CREATE TABLE audit (
   id TEXT PRIMARY KEY,
   case_id TEXT,

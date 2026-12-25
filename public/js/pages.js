@@ -165,13 +165,6 @@ async function openExpenseForm(exp, cb) {
   }
   const e = exp || { entry_date: todayStr(), category: CATS[0], qty: 1, unit: '', pay_method: 'cash', item_name: '', buyer: '', note: '', unit_price_cents: 0, total_cents: 0 };
   const catInList = CATS.includes(e.category);
-  // 分摊人名单：采购人从名单里选，名字写错/别称才不会在结算时匹配不上
-  let partnerItems = [];
-  try {
-    const pr = await api('/api/partners');
-    partnerItems = pr.items || [];
-  } catch {}
-  const buyerInList = partnerItems.some((p) => p.name === e.buyer);
 
   sheet({
     title: isEdit ? '修改支出' : '记一笔支出',
@@ -208,12 +201,8 @@ async function openExpenseForm(exp, cb) {
       </div>
 
       <div class="grid2">
-        <div class="field"><label>采购人</label>
-          <select class="select" id="f-buyer">
-            <option value="">（未填 / 其他人）</option>
-            ${partnerItems.map((p) => `<option value="${esc(p.name)}" ${e.buyer === p.name ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}
-            ${e.buyer && !buyerInList ? `<option value="${esc(e.buyer)}" selected>${esc(e.buyer)}</option>` : ''}
-          </select>
+        <div class="field"><label>采购人（选填）</label>
+          <input class="input" id="f-buyer" placeholder="可不填" value="${esc(e.buyer || '')}">
         </div>
         <div class="field"><label>支付方式</label>
           <select class="select" id="f-pay">${Object.entries(PAY).map(([k, v]) => `<option value="${k}" ${k === e.pay_method ? 'selected' : ''}>${v}</option>`).join('')}</select>

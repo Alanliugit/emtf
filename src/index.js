@@ -1012,11 +1012,23 @@ async function route(request, env, url) {
       if (l.status === 'pending') { waiting[l.cig_id] = (waiting[l.cig_id] || 0) + (l.qty || 0); continue; }
       used[l.cig_id] = (used[l.cig_id] || 0) + (l.qty || 0);
     }
+    // 等待家属确认的入库修改申请
+    const { results: pendEdits } = await env.DB.prepare(
+      "SELECT ref_id, payload FROM approvals WHERE case_id = ? AND type='cig_in_edit' AND status='pending'"
+    ).bind(c.id).all();
+    const editAfter = {};
+    for (const r of pendEdits) {
+      let p = {};
+      try { p = JSON.parse(r.payload || '{}'); } catch {}
+      editAfter[r.ref_id] = p.after || null;
+    }
     const items = cigs.map((g) => ({
       ...g,
       used: used[g.id] || 0,
       waiting: waiting[g.id] || 0,
       left: Math.max(0, (g.qty || 0) - (used[g.id] || 0) - (waiting[g.id] || 0)),
+      edit_pending: !!editAfter[g.id],
+      edit_after: editAfter[g.id] || null,
     }));
     return ok({ items, logs, can_write: isWriter, cig_approval: Number(c.cig_approval) === 1 });
   }
@@ -1066,13 +1078,39 @@ async function route(request, env, url) {
     const unit = String(b.unit || g.unit || '包').slice(0, 4);
     const buyer = String((b.buyer ?? g.buyer) || '').slice(0, 20);
     const note = String((b.note ?? g.note) || '').slice(0, 200);
+    const after = { name, unit, qty, entry_date: day, buyer, note };
+    const before = { name: g.name, unit: g.unit, qty: g.qty, entry_date: g.entry_date, buyer: g.buyer, note: g.note };
+    const changed =
+      after.name !== before.name || after.unit !== before.unit || after.qty !== before.qty ||
+      after.entry_date !== before.entry_date || after.buyer !== before.buyer || after.note !== before.note;
+
+    // 未开「香烟审批」开关：改完直接生效
+    if (Number(c.cig_approval) !== 1) {
+      await assertDayWritable(env, c.id, day);
+      // A 方案：调小入库数量导致不够覆盖已领/待领时不拦截，余量由前端按 0 计，领用记录保留
+      await env.DB.prepare(
+        'UPDATE cigarettes SET name=?, unit=?, qty=?, entry_date=?, buyer=?, note=? WHERE id=? AND case_id=?'
+      ).bind(name, unit, qty, day, buyer, note, id, c.id).run();
+      await audit(env, c.id, user.id, 'cig.in.edit', `${name} ${qty}`);
+      return ok({ id, pending: false });
+    }
+
+    // 开关打开：修改先挂起，待家属确认后才写入
+    const exist = await env.DB.prepare(
+      "SELECT id FROM approvals WHERE case_id=? AND type='cig_in_edit' AND ref_id=? AND status='pending'"
+    ).bind(c.id, id).first();
+    if (exist) return bad('这条香烟的修改正在等待家属确认，暂不能重复提交');
+    if (!changed) return ok({ id, unchanged: true });
     await assertDayWritable(env, c.id, day);
-    // A 方案：调小入库数量导致不够覆盖已领/待领时不拦截，余量由前端按 0 计，领用记录保留
     await env.DB.prepare(
-      'UPDATE cigarettes SET name=?, unit=?, qty=?, entry_date=?, buyer=?, note=? WHERE id=? AND case_id=?'
-    ).bind(name, unit, qty, day, buyer, note, id, c.id).run();
-    await audit(env, c.id, user.id, 'cig.in.edit', `${name} ${qty}`);
-    return ok({ id });
+      'INSERT INTO approvals (id,case_id,type,ref_id,payload,status,requested_by,requested_at) VALUES (?,?,?,?,?,?,?,?)'
+    ).bind(
+      crypto.randomUUID(), c.id, 'cig_in_edit', id,
+      JSON.stringify({ before, after, by: user.username }),
+      'pending', user.id, nowIso()
+    ).run();
+    await audit(env, c.id, user.id, 'cig.in.edit.request', `${before.name} ${before.qty}→${after.qty}`);
+    return ok({ id, pending: true });
   }
 
   if (p.match(/^\/api\/cigs\/[^/]+\/logs$/) && m === 'POST') {
@@ -1305,6 +1343,12 @@ async function route(request, env, url) {
         .first();
       if (!lg) return bad('这条香烟领用已被删除，无需审批');
     }
+    if (a.type === 'cig_in_edit') {
+      const cg = await env.DB.prepare('SELECT id FROM cigarettes WHERE id = ? AND case_id = ?')
+        .bind(a.ref_id, c.id)
+        .first();
+      if (!cg) return bad('这条香烟已被删除，无需审批');
+    }
 
     await env.DB.prepare('UPDATE approvals SET status=?, decided_by=?, decided_at=?, comment=? WHERE id=?')
       .bind(st, user.id, nowIso(), String(b.comment || '').slice(0, 200), id).run();
@@ -1316,6 +1360,22 @@ async function route(request, env, url) {
     if (a.type === 'cig_out') {
       await env.DB.prepare('UPDATE cigarette_logs SET status=? WHERE id=? AND case_id=?')
         .bind(approve ? 'approved' : 'rejected', a.ref_id, c.id).run();
+    }
+    if (a.type === 'cig_in_edit' && approve) {
+      let p = {};
+      try { p = JSON.parse(a.payload || '{}'); } catch {}
+      const af = p.after || {};
+      const name = String(af.name || '').trim().slice(0, 30);
+      const qty = Number(af.qty) || 0;
+      if (name && qty > 0) {
+        await env.DB.prepare(
+          'UPDATE cigarettes SET name=?, unit=?, qty=?, entry_date=?, buyer=?, note=? WHERE id=? AND case_id=?'
+        ).bind(
+          name, String(af.unit || '包').slice(0, 4), qty,
+          af.entry_date || todayIso(), String(af.buyer || '').slice(0, 20),
+          String(af.note || '').slice(0, 200), a.ref_id, c.id
+        ).run();
+      }
     }
     if (a.type === 'unlock_day' && approve) {
       const day = JSON.parse(a.payload || '{}').day || a.ref_id;

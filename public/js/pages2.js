@@ -231,7 +231,7 @@ async function openApprovals() {
               p = JSON.parse(x.payload || '{}');
             } catch {}
             const title =
-              x.type === 'expense' ? '大额支出审批' : x.type === 'cig_out' ? '香烟领取审批' : '解锁已确认日期';
+              x.type === 'expense' ? '大额支出审批' : x.type === 'cig_out' ? '香烟领取审批' : x.type === 'cig_in_edit' ? '香烟入库修改' : '解锁已确认日期';
             const detail =
               x.type === 'expense'
                 ? `${esc(p.item_name || '支出')} · ${money(p.total_cents || 0)}`
@@ -239,6 +239,17 @@ async function openApprovals() {
                 ? `${esc(p.name || '香烟')} ${p.qty} ${esc(p.unit || '包')} · ${esc(p.person || '未记姓名')}${
                     p.purpose ? ' · ' + esc(p.purpose) : ''
                   } · ${esc(p.day || '')}`
+                : x.type === 'cig_in_edit'
+                ? (() => {
+                    const b = p.before || {}, a = p.after || {};
+                    const diff = [];
+                    if (b.name !== a.name) diff.push(`品牌：${esc(b.name || '—')} → ${esc(a.name || '—')}`);
+                    if (b.qty !== a.qty || b.unit !== a.unit) diff.push(`数量：${b.qty} ${esc(b.unit || '包')} → ${a.qty} ${esc(a.unit || '包')}`);
+                    if (b.entry_date !== a.entry_date) diff.push(`日期：${esc(b.entry_date || '—')} → ${esc(a.entry_date || '—')}`);
+                    if (b.buyer !== a.buyer) diff.push(`入库人：${esc(b.buyer || '—')} → ${esc(a.buyer || '—')}`);
+                    if (b.note !== a.note) diff.push(`备注：${esc(b.note || '—')} → ${esc(a.note || '—')}`);
+                    return diff.length ? diff.join(' · ') : '内容无变化';
+                  })()
                 : `${esc(p.day || '')} · ${esc(p.reason || '未填原因')}`;
             return `<div class="card" style="box-shadow:none;margin-bottom:10px">
               <div style="font-weight:600">${title}</div>
@@ -613,8 +624,8 @@ async function renderCigs(silent) {
             ? items
                 .map(
                   (x) => `<div class="row" style="padding-left:0;padding-right:0">
-              <div class="grow"><div class="t">${esc(x.name)}</div>
-                <div class="s">入库 ${x.qty} ${esc(x.unit || '包')} · 已领 ${x.used} ${esc(x.unit || '包')}${x.waiting ? ` · <span style="color:#b8791f">待确认 ${x.waiting}</span>` : ''}${x.buyer ? ' · 入库人：' + esc(x.buyer) : ''}${x.entry_date ? ' · ' + esc(x.entry_date) : ''}</div>
+              <div class="grow"><div class="t">${esc(x.name)}${x.edit_pending ? ' <span class="tag" style="background:#fbf1e0;color:#b8791f">修改待确认</span>' : ''}</div>
+                <div class="s">入库 ${x.qty} ${esc(x.unit || '包')} · 已领 ${x.used} ${esc(x.unit || '包')}${x.waiting ? ` · <span style="color:#b8791f">待确认 ${x.waiting}</span>` : ''}${x.buyer ? ' · 入库人：' + esc(x.buyer) : ''}${x.entry_date ? ' · ' + esc(x.entry_date) : ''}${x.edit_pending ? '<br><span style="color:#b8791f">本次修改已提交家属确认，确认前暂未生效</span>' : ''}</div>
                 <div class="bar" style="margin-top:6px"><i style="width:${x.qty ? Math.min(100, (x.used / x.qty) * 100) : 0}%"></i></div>
               </div>
               <div style="text-align:right">
@@ -702,6 +713,7 @@ async function renderCigs(silent) {
     b.onclick = () => {
       const it = items.find((x) => x.id === b.dataset.edit);
       if (!it) return;
+      if (it.edit_pending) return toast('这条香烟的修改正在等待家属确认');
       const used = it.used || 0, wait = it.waiting || 0;
       sheet({
         title: '编辑入库 · ' + it.name,
@@ -738,7 +750,7 @@ async function renderCigs(silent) {
           el.querySelector('[data-s]').onclick = async () => {
             if (!check()) return;
             try {
-              await api(`/api/cigs/${b.dataset.edit}`, {
+              const r = await api(`/api/cigs/${b.dataset.edit}`, {
                 method: 'PUT',
                 body: {
                   name: el.querySelector('#cg-name').value.trim(),
@@ -750,7 +762,7 @@ async function renderCigs(silent) {
                 },
               });
               closeModal();
-              toast('已修改');
+              toast(r && r.pending ? '已提交，等待家属确认' : '已修改');
               renderCigs();
             } catch (e) {
               toast(e.message);

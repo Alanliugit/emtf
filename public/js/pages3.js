@@ -151,6 +151,26 @@ async function exportExcel() {
     XLSX.utils.book_append_sheet(wb, ws5, '香烟领用');
   }
 
+  /* 分摊结算 */
+  if ((d.settlement && d.settlement.items && d.settlement.items.length)) {
+    const st = d.settlement;
+    const sAoa = [['序号', '姓名', '垫付(元)', st.status === 'loss' ? '应摊缺口(元)' : '应分结余(元)', '最终应领(元)', '需补(元)', '说明']];
+    st.items.forEach((x, i) =>
+      sAoa.push([
+        i + 1, x.name, yuanNum(x.pay_cents),
+        st.status === 'loss' ? yuanNum(x.gap_cents) : yuanNum(x.share_cents),
+        yuanNum(x.final_cents), yuanNum(x.need_pay),
+        x.kind === 'pay' ? '需补现金' : '应领',
+      ])
+    );
+    sAoa.push([]);
+    sAoa.push(['合计', '', yuanNum(st.items.reduce((a, x) => a + x.pay_cents, 0)), '', '', '',
+      `礼金 ${yuanNum(st.income_cents)} · 支出 ${yuanNum(st.expense_cents)} · ${st.status === 'loss' ? '缺口' : '结余'} ${yuanNum(st.net_cents)}`]);
+    const ws6 = XLSX.utils.aoa_to_sheet(sAoa);
+    ws6['!cols'] = [{ wch: 6 }, { wch: 14 }, { wch: 12 }, { wch: 18 }, { wch: 12 }, { wch: 10 }, { wch: 32 }];
+    XLSX.utils.book_append_sheet(wb, ws6, '分摊结算');
+  }
+
   const fn = `白事账务_${name}_${todayStr()}.xlsx`;
   XLSX.writeFile(wb, fn);
   toast('已导出：' + fn);
@@ -387,6 +407,45 @@ async function printGiftList() {
       ${body}
       <div style="margin-top:16px;font-size:15px;font-weight:700">礼金合计：${money(total)}（共 ${rows.length} 格）</div>
       <div style="margin-top:6px;font-size:13px;color:#444">另：花圈 ${rows.reduce((s2, x) => s2 + (x.wc || 0), 0)} 个 · 礼炮花圈 ${money(rows.reduce((s2, x) => s2 + (x.wm || 0), 0))}（不计入礼金）</div>`);
+  } catch (e) {
+    toast(e.message);
+  }
+}
+
+async function printSplitSettlement() {
+  const w = openPrintWindow('分摊结算单');
+  if (!w) return;
+  try {
+    const d = await api('/api/partners');
+    const st = d.settlement || {};
+    const items = st.items || [];
+    const isLoss = st.status === 'loss';
+    const un = st.unmatched || { count: 0, sum: 0 };
+    const net = st.net_cents || 0;
+    const rows = items
+      .map(
+        (x, i) => `<tr>
+        <td>${i + 1}</td><td>${esc(x.name)}</td>
+        <td class="num">${money(x.pay_cents, false)}</td>
+        <td class="num">${isLoss ? money(x.gap_cents, false) : money(x.share_cents, false)}</td>
+        <td class="num">${x.kind === 'pay' ? '需补 ' + money(x.need_pay, false) : money(x.final_cents, false)}</td>
+      </tr>`
+      )
+      .join('') || '<tr><td colspan="5" style="text-align:center;color:#888">无分摊人</td></tr>';
+    doPrint(w, `
+      ${printHead('分摊结算单', S.caseInfo)}
+      <table class="print-table" style="margin-bottom:12px">
+        <tr><th style="width:110px">礼金合计</th><td class="num">${money(st.income_cents, false)}</td><th style="width:110px">支出合计</th><td class="num">${money(st.expense_cents, false)}</td></tr>
+        <tr><th>${isLoss ? '亏损缺口' : '收支结余'}</th><td class="num">${money(Math.abs(net), false)}</td><th>分摊人数</th><td class="num">${st.partner_count || 0}</td></tr>
+      </table>
+      <table class="print-table">
+        <tr><th style="width:40px">序</th><th>姓名</th><th class="num">垫付(元)</th><th class="num">${isLoss ? '应摊缺口(元)' : '应分结余(元)'}</th><th class="num">最终应领(元)</th></tr>
+        ${rows}
+      </table>
+      ${un.count ? `<div class="tip" style="margin-top:10px">另有 ${un.count} 笔支出（${money(un.sum, false)} 元）采购人未标注，未计入垫付。</div>` : ''}
+      <div style="display:flex;gap:50px;margin-top:46px;font-size:13px">
+        <div>记账人签字：________________</div><div>家属签字：________________</div><div>日期：________________</div>
+      </div>`);
   } catch (e) {
     toast(e.message);
   }

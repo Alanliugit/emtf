@@ -136,6 +136,26 @@ async function ensureCigSchema(env) {
   }
 }
 
+/** 分摊人（共同操办白事、参与垫资与平分的兄弟/子女等）表，老库缺了自动补建 */
+let partnerSchemaReady = false;
+async function ensurePartnerSchema(env) {
+  if (partnerSchemaReady) return;
+  try {
+    const { results } = await env.DB.prepare("SELECT name FROM pragma_table_info('partners')").all();
+    if (!results.length) {
+      await env.DB.prepare(
+        `CREATE TABLE IF NOT EXISTS partners (
+           id TEXT PRIMARY KEY, case_id TEXT NOT NULL, name TEXT NOT NULL,
+           sort INTEGER NOT NULL DEFAULT 0, note TEXT, created_by TEXT, created_at TEXT NOT NULL
+         )`
+      ).run();
+    }
+    partnerSchemaReady = true;
+  } catch (e) {
+    // 下次请求再试
+  }
+}
+
 /** 该日是否已被家属确认（锁定） */
 async function dayLocked(env, caseId, day) {
   const r = await env.DB.prepare(
@@ -239,6 +259,117 @@ async function caseStats(env, c) {
     pending_expenses: pendingExp.n,
     pending_approvals: pendingAppr.n,
     pending_days: pendingDays.n,
+  };
+}
+
+/* ---------------- 分摊结算 ---------------- */
+/**
+ * 共同操办白事的分摊结算：
+ * - 礼金 G = 正常礼金合计；支出 E = 正常采购支出 + 回礼红包（个数 × 单个金额）
+ * - 垫付 Pᵢ = 采购人等于该分摊人的正常支出合计（待审批/驳回/作废不计）
+ * - 结余 S = G − E：盈利时先还垫付、结余平分；亏损时缺口平摊，垫付扣减后多退少补
+ * - 采购人留空或不在名单内的支出，单列「未标注分摊人」，不计入任何一人垫付
+ */
+async function partnerSettlement(env, c) {
+  const caseId = c.id;
+  await ensurePartnerSchema(env);
+  const partners = (
+    await env.DB.prepare('SELECT * FROM partners WHERE case_id = ? ORDER BY sort ASC, created_at ASC')
+      .bind(caseId)
+      .all()
+  ).results;
+
+  const inc = await env.DB.prepare(
+    `SELECT COALESCE(SUM(total_cents),0) s FROM gifts WHERE case_id = ? AND status = 'normal'`
+  ).bind(caseId).first();
+  const expAgg = await env.DB.prepare(
+    `SELECT COALESCE(SUM(total_cents),0) s, COUNT(*) n FROM expenses WHERE case_id = ? AND status = 'normal'`
+  ).bind(caseId).first();
+  const pktRow = await env.DB.prepare(
+    `SELECT COALESCE(SUM(packet_count),0) p FROM gifts WHERE case_id = ? AND status = 'normal'`
+  ).bind(caseId).first();
+  const rpMoney = (Number(pktRow?.p) || 0) * (Number(c.rp_unit_cents) || 0);
+
+  const G = Number(inc?.s) || 0;
+  const E = (Number(expAgg?.s) || 0) + rpMoney;
+
+  const buyerRows = (
+    await env.DB.prepare(
+      `SELECT buyer, COALESCE(SUM(total_cents),0) s, COUNT(*) n FROM expenses
+       WHERE case_id = ? AND status = 'normal' GROUP BY buyer`
+    ).bind(caseId).all()
+  ).results;
+
+  const nameSet = new Set(partners.map((p) => p.name));
+  const pMap = {};
+  const unmatched = { count: 0, sum: 0, buyers: [] };
+  for (const r of buyerRows) {
+    const b = String(r.buyer || '').trim();
+    if (!b || !nameSet.has(b)) {
+      unmatched.count += Number(r.n) || 0;
+      unmatched.sum += Number(r.s) || 0;
+      unmatched.buyers.push({ buyer: b, count: Number(r.n) || 0, sum: Number(r.s) || 0 });
+      continue;
+    }
+    pMap[b] = pMap[b] || { cents: 0, count: 0 };
+    pMap[b].cents += Number(r.s) || 0;
+    pMap[b].count += Number(r.n) || 0;
+  }
+
+  const n = partners.length;
+  const S = G - E;
+  const items = partners.map((p) => {
+    const pay = pMap[p.name] || { cents: 0, count: 0 };
+    return {
+      id: p.id,
+      name: p.name,
+      note: p.note || '',
+      pay_cents: pay.cents,
+      expense_count: pay.count,
+      share_cents: 0,
+      gap_cents: 0,
+      final_cents: 0,
+      need_pay: 0,
+      kind: 'receive',
+    };
+  });
+
+  if (n > 0) {
+    if (S >= 0) {
+      let share = Math.floor(S / n);
+      const rem = S - share * n;
+      items.forEach((it, i) => {
+        const sh = share + (i === 0 ? rem : 0);
+        it.share_cents = sh;
+        const final = it.pay_cents + sh;
+        it.final_cents = final;
+        it.kind = final >= 0 ? 'receive' : 'pay';
+        it.need_pay = final < 0 ? -final : 0;
+      });
+    } else {
+      const D = -S;
+      let gap = Math.floor(D / n);
+      const rem = D - gap * n;
+      items.forEach((it, i) => {
+        const gp = gap + (i === 0 ? rem : 0);
+        it.gap_cents = gp;
+        const final = it.pay_cents - gp;
+        it.final_cents = Math.max(0, final);
+        it.need_pay = final < 0 ? -final : 0;
+        it.kind = final < 0 ? 'pay' : 'receive';
+      });
+    }
+  }
+
+  return {
+    income_cents: G,
+    expense_cents: E,
+    rp_money: rpMoney,
+    net_cents: S,
+    partner_count: n,
+    items,
+    unmatched,
+    status: S >= 0 ? 'profit' : 'loss',
   };
 }
 
@@ -933,6 +1064,61 @@ async function route(request, env, url) {
     return ok();
   }
 
+  /* ---- 分摊人 / 分摊结算 ---- */
+  if (p === '/api/partners' && m === 'GET') {
+    await ensurePartnerSchema(env);
+    const settlement = await partnerSettlement(env, c);
+    return ok({ items: settlement.items, settlement });
+  }
+
+  if (p === '/api/partners' && m === 'POST') {
+    if (!isWriter) return bad('家属账号为只读，不能记账', 403);
+    await ensurePartnerSchema(env);
+    const b = await body();
+    const name = String(b.name || '').trim().slice(0, 20);
+    if (!name) return bad('请填写分摊人姓名');
+    const dup = await env.DB.prepare('SELECT id FROM partners WHERE case_id = ? AND name = ?')
+      .bind(c.id, name).first();
+    if (dup) return bad('这个分摊人已经在名单里了');
+    const maxRow = await env.DB.prepare('SELECT COALESCE(MAX(sort),0) AS m FROM partners WHERE case_id = ?')
+      .bind(c.id).first();
+    const id = crypto.randomUUID();
+    await env.DB.prepare(
+      'INSERT INTO partners (id,case_id,name,sort,note,created_by,created_at) VALUES (?,?,?,?,?,?,?)'
+    ).bind(id, c.id, name, Number(maxRow?.m) || 0, String(b.note || '').slice(0, 60), user.id, nowIso()).run();
+    await audit(env, c.id, user.id, 'partner.create', name);
+    return ok({ id });
+  }
+
+  if (p.match(/^\/api\/partners\/[^/]+$/) && m === 'PUT') {
+    if (!isWriter) return bad('家属账号为只读，不能记账', 403);
+    await ensurePartnerSchema(env);
+    const id = p.split('/')[3];
+    const row = await env.DB.prepare('SELECT * FROM partners WHERE id = ? AND case_id = ?').bind(id, c.id).first();
+    if (!row) return bad('分摊人不存在', 404);
+    const b = await body();
+    const name = String(b.name || row.name).trim().slice(0, 20);
+    if (!name) return bad('请填写分摊人姓名');
+    const dup = await env.DB.prepare('SELECT id FROM partners WHERE case_id = ? AND name = ? AND id <> ?')
+      .bind(c.id, name, id).first();
+    if (dup) return bad('这个分摊人已经在名单里了');
+    await env.DB.prepare('UPDATE partners SET name=?, note=? WHERE id=? AND case_id=?')
+      .bind(name, String((b.note ?? row.note) || '').slice(0, 60), id, c.id).run();
+    await audit(env, c.id, user.id, 'partner.update', name);
+    return ok();
+  }
+
+  if (p.match(/^\/api\/partners\/[^/]+$/) && m === 'DELETE') {
+    if (!isWriter) return bad('家属账号为只读，不能记账', 403);
+    await ensurePartnerSchema(env);
+    const id = p.split('/')[3];
+    const row = await env.DB.prepare('SELECT * FROM partners WHERE id = ? AND case_id = ?').bind(id, c.id).first();
+    if (!row) return bad('分摊人不存在', 404);
+    await env.DB.prepare('DELETE FROM partners WHERE id = ? AND case_id = ?').bind(id, c.id).run();
+    await audit(env, c.id, user.id, 'partner.delete', row.name);
+    return ok();
+  }
+
   /* ---- 回礼红包 ---- */
   if (p === '/api/rp' && m === 'GET') {
     const stats = await caseStats(env, c);
@@ -1437,6 +1623,7 @@ async function route(request, env, url) {
     const { results: cigLogs } = await env.DB.prepare(
       'SELECT l.*, g.name AS cig_name, g.unit AS cig_unit FROM cigarette_logs l JOIN cigarettes g ON g.id = l.cig_id WHERE l.case_id = ? ORDER BY l.entry_date ASC, l.created_at ASC'
     ).bind(c.id).all();
+    const settlement = await partnerSettlement(env, c);
     return ok({
       case: { code: c.code, deceased_name: c.deceased_name, start_date: c.start_date, contact: c.contact, created_at: c.created_at, rp_unit_cents: c.rp_unit_cents || 0, rp_count: c.rp_count || 0 },
       expenses: expenses.results,
@@ -1445,6 +1632,7 @@ async function route(request, env, url) {
       distributions: dists,
       cigarettes: cigs,
       cigarette_logs: cigLogs,
+      settlement,
       stats,
       exported_at: nowIso(),
       exported_by: user.username,
@@ -1497,6 +1685,7 @@ async function route(request, env, url) {
       env.DB.prepare('DELETE FROM cigarettes WHERE case_id=?').bind(c.id),
       env.DB.prepare('DELETE FROM day_settlements WHERE case_id=?').bind(c.id),
       env.DB.prepare('DELETE FROM approvals WHERE case_id=?').bind(c.id),
+      env.DB.prepare('DELETE FROM partners WHERE case_id=?').bind(c.id),
       env.DB.prepare('DELETE FROM audit WHERE case_id=?').bind(c.id),
       env.DB.prepare('DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE case_id=?)').bind(c.id),
       env.DB.prepare('DELETE FROM users WHERE case_id=?').bind(c.id),

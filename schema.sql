@@ -184,6 +184,16 @@ CREATE TABLE approvals (
   comment TEXT
 );
 
+CREATE TABLE partners (
+  id TEXT PRIMARY KEY,
+  case_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  sort INTEGER NOT NULL DEFAULT 0,
+  note TEXT,
+  created_by TEXT,
+  created_at TEXT NOT NULL
+);
+
 CREATE TABLE audit (
   id TEXT PRIMARY KEY,
   case_id TEXT,

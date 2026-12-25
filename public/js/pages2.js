@@ -846,3 +846,113 @@ async function renderCigs(silent) {
     };
   });
 }
+
+/* ================= 分摊结算 ================= */
+function openPartnerForm(p) {
+  sheet({
+    title: p ? '修改分摊人' : '添加出资人',
+    body: `
+      <div class="field"><label>姓名 / 称呼</label><input class="input" id="pt-name" placeholder="如 老大 / 老二 / 张三" value="${p ? esc(p.name) : ''}"></div>
+      <div class="field"><label>备注（选填）</label><input class="input" id="pt-note" placeholder="如 长子 / 次子" value="${p ? esc(p.note || '') : ''}"></div>`,
+    foot: `<button class="btn btn-block" data-c>取消</button><button class="btn btn-primary btn-block" data-s>保存</button>`,
+    onMount: (el) => {
+      el.querySelector('[data-c]').onclick = closeModal;
+      el.querySelector('[data-s]').onclick = async () => {
+        const name = el.querySelector('#pt-name').value.trim();
+        const note = el.querySelector('#pt-note').value.trim();
+        if (!name) return toast('请填写姓名');
+        try {
+          if (p) await api(`/api/partners/${p.id}`, { method: 'PUT', body: { name, note } });
+          else await api('/api/partners', { method: 'POST', body: { name, note } });
+          closeModal();
+          renderSplit();
+        } catch (e) {
+          toast(e.message);
+        }
+      };
+    },
+  });
+}
+
+async function renderSplit(silent) {
+  if (!silent) await viewShell('分摊结算');
+  const content = $('#content');
+  if (!content) return;
+  let d;
+  try {
+    d = await api('/api/partners');
+  } catch (e) {
+    return toast(e.message);
+  }
+  const st = d.settlement || {};
+  const items = st.items || [];
+  const isLoss = st.status === 'loss';
+  const un = st.unmatched || { count: 0, sum: 0 };
+  const net = st.net_cents || 0;
+  const n = st.partner_count || 0;
+
+  content.innerHTML = `
+    <div class="stats">
+      <div class="stat income"><div class="k">礼金合计</div><div class="v">${money(st.income_cents)}</div><div class="d">全部进公账</div></div>
+      <div class="stat expense"><div class="k">支出合计</div><div class="v">${money(st.expense_cents)}</div><div class="d">含回礼红包 ${money(st.rp_money || 0)}</div></div>
+      <div class="stat ${isLoss ? '' : 'balance'}"><div class="k">${isLoss ? '亏损缺口' : '收支结余'}</div><div class="v">${money(Math.abs(net))}</div><div class="d">${isLoss ? `不足部分由 ${n} 人平摊` : `结余由 ${n} 人平分`}</div></div>
+      <div class="stat"><div class="k">分摊人数</div><div class="v">${n}</div><div class="d">共同操办</div></div>
+    </div>
+
+    ${un.count ? `<div class="notice" style="margin-top:12px">有 <b>${un.count}</b> 笔支出（${money(un.sum)}）采购人未填或不在名单内，垫付未计入任何人，可回支出页补填采购人。</div>` : ''}
+
+    <div class="card">
+      <div class="card-head"><h3>分摊名单</h3>${isWriter() ? '<button class="btn btn-sm" data-add>＋ 添加出资人</button>' : ''}</div>
+      ${items.length
+        ? `<div class="list">
+        ${items.map((x) => `
+          <div class="row" style="padding-left:0;padding-right:0">
+            <div class="grow">
+              <div class="t">${esc(x.name)}${x.note ? ` <span class="muted">· ${esc(x.note)}</span>` : ''}</div>
+              <div class="s">垫付 ${money(x.pay_cents)} · ${x.expense_count} 笔支出</div>
+            </div>
+            <div style="text-align:right;min-width:120px">
+              <div class="amt" style="color:${x.kind === 'pay' ? '#a02121' : 'var(--ink)'}">${x.kind === 'pay' ? '需补 ' + money(x.need_pay) : '应领 ' + money(x.final_cents)}</div>
+              <div class="s" style="margin-top:2px">${isLoss ? '应摊缺口 ' + money(x.gap_cents) : '应分结余 ' + money(x.share_cents)}</div>
+            </div>
+            ${isWriter() ? `<div style="display:flex;gap:6px;align-items:center">
+              <button class="btn btn-sm" data-edit="${x.id}">编辑</button>
+              <button class="btn btn-sm" data-del="${x.id}">删除</button>
+            </div>` : ''}
+          </div>`).join('')}
+      </div>`
+        : `<div class="empty" style="padding:26px">还没有分摊人<br><span class="muted">把共同出钱操办的兄弟/子女登记进来，垫付按支出里的采购人自动汇总</span></div>`}
+    </div>
+
+    <div class="card">
+      <div class="card-head"><h3>结算说明</h3></div>
+      <div class="muted" style="line-height:1.8">
+        ${isLoss
+          ? `礼金不够办丧事，缺口 ${money(Math.abs(net))} 由 ${n} 人平摊；每人先收回垫付，再扣掉自己应摊的缺口。`
+          : `结余 ${money(net)} 由 ${n} 人平分；每人先收回自己的垫付，再分得一份结余。`}
+        <br>垫付金额来自「支出/采购」里的采购人；待审批、驳回、作废的支出不计入。
+      </div>
+      <div class="btn-row" style="margin-top:12px">
+        <button class="btn" data-psplit>打印分摊结算单</button>
+      </div>
+    </div>
+    <div style="height:10px"></div>`;
+
+  const addBtn = $('[data-add]');
+  if (addBtn) addBtn.onclick = () => openPartnerForm(null);
+  $$('[data-edit]').forEach((b) => (b.onclick = () => openPartnerForm(items.find((x) => x.id === b.dataset.edit))));
+  $$('[data-del]').forEach((b) => (b.onclick = async () => {
+    const it = items.find((x) => x.id === b.dataset.del);
+    const okd = await confirmSheet('删除分摊人', `确定把 <b>${esc(it.name)}</b> 从名单里删掉吗？已记的支出不会改动，只是不再参与分摊。`, '删除', true);
+    if (!okd) return;
+    try {
+      await api(`/api/partners/${it.id}`, { method: 'DELETE' });
+      toast('已删除');
+      renderSplit();
+    } catch (e) {
+      toast(e.message);
+    }
+  }));
+  const pb = $('[data-psplit]');
+  if (pb) pb.onclick = () => printSplitSettlement();
+}

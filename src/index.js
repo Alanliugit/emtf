@@ -66,6 +66,18 @@ async function audit(env, caseId, userId, action, detail = '') {
     .run();
 }
 
+/** 生成一条待家属确认的审批；同一类型+对象已有待办则拦截 */
+async function submitApproval(env, c, user, type, refId, payload) {
+  const dup = await env.DB.prepare(
+    "SELECT id FROM approvals WHERE case_id=? AND type=? AND ref_id=? AND status='pending'"
+  ).bind(c.id, type, refId).first();
+  if (dup) return bad('已有一笔修改在等家属确认，请先处理');
+  await env.DB.prepare(
+    'INSERT INTO approvals (id,case_id,type,ref_id,payload,status,requested_by,requested_at) VALUES (?,?,?,?,?,?,?,?)'
+  ).bind(crypto.randomUUID(), c.id, type, refId, JSON.stringify(payload), 'pending', user.id, nowIso()).run();
+  return ok({ pending: true });
+}
+
 /* ---------------- 鉴权 ---------------- */
 async function currentUser(req, env) {
   const sid = getCookie(req, 'sid');
@@ -1106,13 +1118,14 @@ async function route(request, env, url) {
     const b = await body();
     const name = String(b.name || row.name).trim().slice(0, 20);
     if (!name) return bad('请填写分摊人姓名');
+    const note = String((b.note ?? row.note) || '').slice(0, 60);
     const dup = await env.DB.prepare('SELECT id FROM partners WHERE case_id = ? AND name = ? AND id <> ?')
       .bind(c.id, name, id).first();
     if (dup) return bad('这个分摊人已经在名单里了');
-    await env.DB.prepare('UPDATE partners SET name=?, note=? WHERE id=? AND case_id=?')
-      .bind(name, String((b.note ?? row.note) || '').slice(0, 60), id, c.id).run();
-    await audit(env, c.id, user.id, 'partner.update', name);
-    return ok();
+    return submitApproval(env, c, user, 'partner_edit', id, {
+      before: { name: row.name, note: row.note || '' },
+      after: { name, note },
+    });
   }
 
   if (p.match(/^\/api\/partners\/[^/]+$/) && m === 'DELETE') {
@@ -1121,10 +1134,9 @@ async function route(request, env, url) {
     const id = p.split('/')[3];
     const row = await env.DB.prepare('SELECT * FROM partners WHERE id = ? AND case_id = ?').bind(id, c.id).first();
     if (!row) return bad('分摊人不存在', 404);
-    await env.DB.prepare('DELETE FROM partner_contributions WHERE partner_id = ? AND case_id = ?').bind(id, c.id).run();
-    await env.DB.prepare('DELETE FROM partners WHERE id = ? AND case_id = ?').bind(id, c.id).run();
-    await audit(env, c.id, user.id, 'partner.delete', row.name);
-    return ok();
+    return submitApproval(env, c, user, 'partner_delete', id, {
+      name: row.name, note: row.note || '',
+    });
   }
 
   const contribMatch = p.match(/^\/api\/partners\/([^/]+)\/contributions(?:\/([^/]+))?$/);
@@ -1160,11 +1172,13 @@ async function route(request, env, url) {
     if (amount <= 0) return bad('请填写出资金额');
     const day = String(b.entry_date || row.entry_date);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return bad('请选择出资日期');
-    await env.DB.prepare(
-      'UPDATE partner_contributions SET amount_cents=?, note=?, entry_date=? WHERE id=? AND case_id=?'
-    ).bind(amount, String((b.note ?? row.note) || '').slice(0, 60), day, cid, c.id).run();
-    await audit(env, c.id, user.id, 'partner.contribution.update', `${row.partner_id} ${amount}`);
-    return ok();
+    const note = String((b.note ?? row.note) || '').slice(0, 60);
+    const pn = await env.DB.prepare('SELECT name FROM partners WHERE id = ? AND case_id = ?').bind(row.partner_id, c.id).first();
+    return submitApproval(env, c, user, 'contrib_edit', cid, {
+      partner_id: row.partner_id, partner_name: pn?.name || '',
+      before: { amount_cents: Number(row.amount_cents) || 0, entry_date: row.entry_date, note: row.note || '' },
+      after: { amount_cents: amount, entry_date: day, note },
+    });
   }
 
   if (contribMatch && m === 'DELETE') {
@@ -1174,9 +1188,11 @@ async function route(request, env, url) {
     if (!cid) return bad('出资记录不存在', 404);
     const row = await env.DB.prepare('SELECT * FROM partner_contributions WHERE id = ? AND case_id = ?').bind(cid, c.id).first();
     if (!row) return bad('出资记录不存在', 404);
-    await env.DB.prepare('DELETE FROM partner_contributions WHERE id = ? AND case_id = ?').bind(cid, c.id).run();
-    await audit(env, c.id, user.id, 'partner.contribution.delete', `${row.partner_id} ${row.amount_cents}`);
-    return ok();
+    const pn = await env.DB.prepare('SELECT name FROM partners WHERE id = ? AND case_id = ?').bind(row.partner_id, c.id).first();
+    return submitApproval(env, c, user, 'contrib_delete', cid, {
+      partner_id: row.partner_id, partner_name: pn?.name || '',
+      before: { amount_cents: Number(row.amount_cents) || 0, entry_date: row.entry_date, note: row.note || '' },
+    });
   }
 
   /* ---- 回礼红包 ---- */
@@ -1595,6 +1611,16 @@ async function route(request, env, url) {
         .first();
       if (!cg) return bad('这条香烟已被删除，无需审批');
     }
+    if (a.type === 'partner_edit' || a.type === 'partner_delete') {
+      const pt = await env.DB.prepare('SELECT id FROM partners WHERE id = ? AND case_id = ?')
+        .bind(a.ref_id, c.id).first();
+      if (!pt) return bad('这个出资人已被删除，无需审批');
+    }
+    if (a.type === 'contrib_edit' || a.type === 'contrib_delete') {
+      const ct = await env.DB.prepare('SELECT id FROM partner_contributions WHERE id = ? AND case_id = ?')
+        .bind(a.ref_id, c.id).first();
+      if (!ct) return bad('这笔出资已被删除，无需审批');
+    }
 
     await env.DB.prepare('UPDATE approvals SET status=?, decided_by=?, decided_at=?, comment=? WHERE id=?')
       .bind(st, user.id, nowIso(), String(b.comment || '').slice(0, 200), id).run();
@@ -1627,6 +1653,28 @@ async function route(request, env, url) {
       const day = JSON.parse(a.payload || '{}').day || a.ref_id;
       await env.DB.prepare("UPDATE day_settlements SET status='open', confirmed_at=NULL, confirmed_by=NULL WHERE case_id=? AND day=?")
         .bind(c.id, day).run();
+    }
+    if (a.type === 'partner_edit' && approve) {
+      let p = {};
+      try { p = JSON.parse(a.payload || '{}'); } catch {}
+      const af = p.after || {};
+      await env.DB.prepare('UPDATE partners SET name=?, note=? WHERE id=? AND case_id=?')
+        .bind(String(af.name || '').trim().slice(0, 20), String(af.note || '').slice(0, 60), a.ref_id, c.id).run();
+    }
+    if (a.type === 'partner_delete' && approve) {
+      await env.DB.prepare('DELETE FROM partner_contributions WHERE partner_id = ? AND case_id = ?').bind(a.ref_id, c.id).run();
+      await env.DB.prepare('DELETE FROM partners WHERE id = ? AND case_id = ?').bind(a.ref_id, c.id).run();
+    }
+    if (a.type === 'contrib_edit' && approve) {
+      let p = {};
+      try { p = JSON.parse(a.payload || '{}'); } catch {}
+      const af = p.after || {};
+      await env.DB.prepare(
+        'UPDATE partner_contributions SET amount_cents=?, note=?, entry_date=? WHERE id=? AND case_id=?'
+      ).bind(Number(af.amount_cents) || 0, String(af.note || '').slice(0, 60), af.entry_date || todayIso(), a.ref_id, c.id).run();
+    }
+    if (a.type === 'contrib_delete' && approve) {
+      await env.DB.prepare('DELETE FROM partner_contributions WHERE id = ? AND case_id = ?').bind(a.ref_id, c.id).run();
     }
     await audit(env, c.id, user.id, 'approval.' + st, a.type);
     return ok();

@@ -231,26 +231,51 @@ async function openApprovals() {
               p = JSON.parse(x.payload || '{}');
             } catch {}
             const title =
-              x.type === 'expense' ? '大额支出审批' : x.type === 'cig_out' ? '香烟领取审批' : x.type === 'cig_in_edit' ? '香烟入库修改' : '解锁已确认日期';
-            const detail =
-              x.type === 'expense'
-                ? `${esc(p.item_name || '支出')} · ${money(p.total_cents || 0)}`
-                : x.type === 'cig_out'
-                ? `${esc(p.name || '香烟')} ${p.qty} ${esc(p.unit || '包')} · ${esc(p.person || '未记姓名')}${
-                    p.purpose ? ' · ' + esc(p.purpose) : ''
-                  } · ${esc(p.day || '')}`
-                : x.type === 'cig_in_edit'
-                ? (() => {
-                    const b = p.before || {}, a = p.after || {};
-                    const diff = [];
-                    if (b.name !== a.name) diff.push(`品牌：${esc(b.name || '—')} → ${esc(a.name || '—')}`);
-                    if (b.qty !== a.qty || b.unit !== a.unit) diff.push(`数量：${b.qty} ${esc(b.unit || '包')} → ${a.qty} ${esc(a.unit || '包')}`);
-                    if (b.entry_date !== a.entry_date) diff.push(`日期：${esc(b.entry_date || '—')} → ${esc(a.entry_date || '—')}`);
-                    if (b.buyer !== a.buyer) diff.push(`入库人：${esc(b.buyer || '—')} → ${esc(a.buyer || '—')}`);
-                    if (b.note !== a.note) diff.push(`备注：${esc(b.note || '—')} → ${esc(a.note || '—')}`);
-                    return diff.length ? diff.join(' · ') : '内容无变化';
-                  })()
-                : `${esc(p.day || '')} · ${esc(p.reason || '未填原因')}`;
+              x.type === 'expense' ? '大额支出审批'
+              : x.type === 'cig_out' ? '香烟领取审批'
+              : x.type === 'cig_in_edit' ? '香烟入库修改'
+              : x.type === 'partner_edit' ? '出资人信息修改'
+              : x.type === 'partner_delete' ? '删除出资人'
+              : x.type === 'contrib_edit' ? '出资记录修改'
+              : x.type === 'contrib_delete' ? '删除出资记录'
+              : '解锁已确认日期';
+            let detail;
+            if (x.type === 'expense') {
+              detail = `${esc(p.item_name || '支出')} · ${money(p.total_cents || 0)}`;
+            } else if (x.type === 'cig_out') {
+              detail = `${esc(p.name || '香烟')} ${p.qty} ${esc(p.unit || '包')} · ${esc(p.person || '未记姓名')}${
+                p.purpose ? ' · ' + esc(p.purpose) : ''
+              } · ${esc(p.day || '')}`;
+            } else if (x.type === 'cig_in_edit') {
+              const b = p.before || {}, a = p.after || {};
+              const diff = [];
+              if (b.name !== a.name) diff.push(`品牌：${esc(b.name || '—')} → ${esc(a.name || '—')}`);
+              if (b.qty !== a.qty || b.unit !== a.unit) diff.push(`数量：${b.qty} ${esc(b.unit || '包')} → ${a.qty} ${esc(a.unit || '包')}`);
+              if (b.entry_date !== a.entry_date) diff.push(`日期：${esc(b.entry_date || '—')} → ${esc(a.entry_date || '—')}`);
+              if (b.buyer !== a.buyer) diff.push(`入库人：${esc(b.buyer || '—')} → ${esc(a.buyer || '—')}`);
+              if (b.note !== a.note) diff.push(`备注：${esc(b.note || '—')} → ${esc(a.note || '—')}`);
+              detail = diff.length ? diff.join(' · ') : '内容无变化';
+            } else if (x.type === 'partner_edit') {
+              const b = p.before || {}, a = p.after || {};
+              const diff = [];
+              if (b.name !== a.name) diff.push(`称呼：${esc(b.name || '—')} → ${esc(a.name || '—')}`);
+              if (b.note !== a.note) diff.push(`备注：${esc(b.note || '—')} → ${esc(a.note || '—')}`);
+              detail = diff.length ? diff.join(' · ') : '内容无变化';
+            } else if (x.type === 'partner_delete') {
+              detail = `${esc(p.name || '')}${p.note ? ' · 备注 ' + esc(p.note) : ''}，将连同名下出资记录一起删除`;
+            } else if (x.type === 'contrib_edit') {
+              const b = p.before || {}, a = p.after || {};
+              const diff = [];
+              if (b.amount_cents !== a.amount_cents) diff.push(`金额：${money(b.amount_cents)} → ${money(a.amount_cents)}`);
+              if (b.entry_date !== a.entry_date) diff.push(`日期：${esc(b.entry_date || '—')} → ${esc(a.entry_date || '—')}`);
+              if (b.note !== a.note) diff.push(`备注：${esc(b.note || '—')} → ${esc(a.note || '—')}`);
+              detail = `${esc(p.partner_name || '')} · ${diff.length ? diff.join(' · ') : '内容无变化'}`;
+            } else if (x.type === 'contrib_delete') {
+              const b = p.before || {};
+              detail = `${esc(p.partner_name || '')} · ${esc(b.entry_date || '')} ${money(b.amount_cents)}${b.note ? ' · ' + esc(b.note) : ''}`;
+            } else {
+              detail = `${esc(p.day || '')} · ${esc(p.reason || '未填原因')}`;
+            }
             return `<div class="card" style="box-shadow:none;margin-bottom:10px">
               <div style="font-weight:600">${title}</div>
               <div class="muted" style="margin:4px 0 10px">${detail}</div>
@@ -862,9 +887,11 @@ function openPartnerForm(p) {
         const note = el.querySelector('#pt-note').value.trim();
         if (!name) return toast('请填写姓名');
         try {
-          if (p) await api(`/api/partners/${p.id}`, { method: 'PUT', body: { name, note } });
-          else await api('/api/partners', { method: 'POST', body: { name, note } });
+          let r;
+          if (p) r = await api(`/api/partners/${p.id}`, { method: 'PUT', body: { name, note } });
+          else r = await api('/api/partners', { method: 'POST', body: { name, note } });
           closeModal();
+          toast(r && r.pending ? '已提交，等家属确认后生效' : '已保存');
           renderSplit();
         } catch (e) {
           toast(e.message);
@@ -890,9 +917,11 @@ function openContribForm(partner, entry) {
         const entry_date = el.querySelector('#ct-date').value || todayStr();
         const note = el.querySelector('#ct-note').value.trim();
         try {
-          if (entry) await api(`/api/partners/${partner.id}/contributions/${entry.id}`, { method: 'PUT', body: { amount_cents, entry_date, note } });
-          else await api(`/api/partners/${partner.id}/contributions`, { method: 'POST', body: { amount_cents, entry_date, note } });
+          let r;
+          if (entry) r = await api(`/api/partners/${partner.id}/contributions/${entry.id}`, { method: 'PUT', body: { amount_cents, entry_date, note } });
+          else r = await api(`/api/partners/${partner.id}/contributions`, { method: 'POST', body: { amount_cents, entry_date, note } });
           closeModal();
+          toast(r && r.pending ? '已提交，等家属确认后生效' : '已保存');
           renderSplit();
         } catch (e) {
           toast(e.message);
@@ -981,11 +1010,11 @@ async function renderSplit(silent) {
   $$('[data-edit]').forEach((b) => (b.onclick = () => openPartnerForm(items.find((x) => x.id === b.dataset.edit))));
   $$('[data-del]').forEach((b) => (b.onclick = async () => {
     const it = items.find((x) => x.id === b.dataset.del);
-    const okd = await confirmSheet('删除出资人', `确定把 <b>${esc(it.name)}</b> 从名单里删掉吗？名下的出资记录也会一并删除。`, '删除', true);
+    const okd = await confirmSheet('删除出资人', `确定把 <b>${esc(it.name)}</b> 从名单里删掉吗？名下的出资记录也会一并删除，需家属确认后生效。`, '删除', true);
     if (!okd) return;
     try {
-      await api(`/api/partners/${it.id}`, { method: 'DELETE' });
-      toast('已删除');
+      const r = await api(`/api/partners/${it.id}`, { method: 'DELETE' });
+      toast(r && r.pending ? '已提交，等家属确认后删除' : '已删除');
       renderSplit();
     } catch (e) {
       toast(e.message);
@@ -993,19 +1022,19 @@ async function renderSplit(silent) {
   }));
   $$('[data-cadd]').forEach((b) => (b.onclick = () => openContribForm(items.find((x) => x.id === b.dataset.cadd), null)));
   $$('[data-cedit]').forEach((b) => {
-    const it = items.find((x) => x.id === b.dataset.cedit);
-    const entry = (it.contributions || []).find((c) => c.id === b.dataset.cedit);
+    const it = items.find((x) => (x.contributions || []).some((c) => c.id === b.dataset.cedit));
+    const entry = (it?.contributions || []).find((c) => c.id === b.dataset.cedit);
     b.onclick = () => openContribForm(it, entry);
   });
   $$('[data-cdel]').forEach((b) => {
     const it = items.find((x) => x.contributions.some((c) => c.id === b.dataset.cdel));
     const entry = (it.contributions || []).find((c) => c.id === b.dataset.cdel);
     b.onclick = async () => {
-      const okd = await confirmSheet('删除出资记录', `确定删除这笔 ${entry.entry_date} ${money(entry.amount_cents)} 的出资吗？`, '删除', true);
+      const okd = await confirmSheet('删除出资记录', `确定删除这笔 ${entry.entry_date} ${money(entry.amount_cents)} 的出资吗？需家属确认后生效。`, '删除', true);
       if (!okd) return;
       try {
-        await api(`/api/partners/${it.id}/contributions/${entry.id}`, { method: 'DELETE' });
-        toast('已删除');
+        const r = await api(`/api/partners/${it.id}/contributions/${entry.id}`, { method: 'DELETE' });
+        toast(r && r.pending ? '已提交，等家属确认后删除' : '已删除');
         renderSplit();
       } catch (e) {
         toast(e.message);
